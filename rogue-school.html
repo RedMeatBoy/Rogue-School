@@ -1,0 +1,2555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rogue School</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0a0a12; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+canvas { display: block; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="1280" height="720"></canvas>
+<script>
+// ============================================================
+// SECTION 1: CANVAS SETUP
+// ============================================================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W = canvas.width, H = canvas.height;
+
+// ============================================================
+// SECTION 2: AUDIO SYSTEM
+// ============================================================
+let audioCtx = null;
+let masterVolume = 1.0;
+
+function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playTone(freq, duration, type, volume, ramp) {
+    if (masterVolume === 0) return;
+    ensureAudio();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type || 'square';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if (ramp) osc.frequency.linearRampToValueAtTime(ramp, audioCtx.currentTime + duration);
+    gain.gain.setValueAtTime((volume || 0.15) * masterVolume, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+}
+
+function playNoise(duration, volume) {
+    if (masterVolume === 0) return;
+    ensureAudio();
+    const bufferSize = audioCtx.sampleRate * duration;
+    const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime((volume || 0.1) * masterVolume, audioCtx.currentTime);
+    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + duration);
+    source.connect(gain);
+    gain.connect(audioCtx.destination);
+    source.start();
+}
+
+function playSwordClash() {
+    playNoise(0.15, 0.2);
+    playTone(800, 0.1, 'square', 0.15);
+    playTone(1200, 0.08, 'square', 0.1);
+    setTimeout(() => playTone(600, 0.15, 'triangle', 0.1), 50);
+}
+
+function playHeavySwordClash() {
+    playNoise(0.25, 0.3);
+    playTone(600, 0.15, 'square', 0.2);
+    playTone(1000, 0.1, 'square', 0.15);
+    playTone(300, 0.2, 'triangle', 0.15);
+    setTimeout(() => { playTone(400, 0.2, 'triangle', 0.1); playNoise(0.1, 0.1); }, 80);
+}
+
+function playDamage() {
+    playTone(200, 0.3, 'sawtooth', 0.2, 80);
+    playNoise(0.2, 0.15);
+}
+
+function playCorrectAnswer() {
+    playTone(523, 0.1, 'square', 0.12);
+    setTimeout(() => playTone(659, 0.1, 'square', 0.12), 100);
+    setTimeout(() => playTone(784, 0.15, 'square', 0.12), 200);
+}
+
+function playWrongAnswer() {
+    playTone(200, 0.2, 'sawtooth', 0.15);
+    setTimeout(() => playTone(150, 0.3, 'sawtooth', 0.15), 150);
+}
+
+function playBossEntrance() {
+    playTone(100, 0.5, 'sawtooth', 0.2, 50);
+    setTimeout(() => { playTone(80, 0.8, 'sawtooth', 0.25, 40); playNoise(0.4, 0.1); }, 400);
+    setTimeout(() => playTone(150, 0.3, 'square', 0.15), 1000);
+}
+
+function playCelebration() {
+    const notes = [523, 587, 659, 784, 880, 1047];
+    notes.forEach((n, i) => setTimeout(() => playTone(n, 0.2, 'square', 0.1), i * 100));
+    setTimeout(() => {
+        [1047, 1175, 1319, 1568].forEach((n, i) => setTimeout(() => playTone(n, 0.3, 'triangle', 0.08), i * 120));
+    }, 700);
+}
+
+function playTypingClick() {
+    playTone(800 + Math.random() * 400, 0.03, 'square', 0.05);
+}
+
+function playMenuSelect() {
+    playTone(440, 0.08, 'square', 0.1);
+    setTimeout(() => playTone(660, 0.1, 'square', 0.1), 60);
+}
+
+function playMenuMove() {
+    playTone(330, 0.05, 'square', 0.06);
+}
+
+function playSplatSound() {
+    playTone(80, 0.4, 'sawtooth', 0.25, 40);
+    playNoise(0.3, 0.2);
+    setTimeout(() => { playTone(60, 0.3, 'triangle', 0.15); playNoise(0.15, 0.1); }, 100);
+}
+
+function playHeal() {
+    playTone(523, 0.15, 'triangle', 0.1);
+    setTimeout(() => playTone(659, 0.15, 'triangle', 0.1), 100);
+    setTimeout(() => playTone(784, 0.15, 'triangle', 0.1), 200);
+    setTimeout(() => playTone(1047, 0.25, 'triangle', 0.12), 300);
+}
+
+function playShieldBreak() {
+    playNoise(0.3, 0.25);
+    playTone(400, 0.2, 'sawtooth', 0.15, 100);
+    setTimeout(() => playTone(200, 0.3, 'sawtooth', 0.1, 80), 100);
+}
+
+function playCriticalHit() {
+    playTone(880, 0.08, 'square', 0.15);
+    setTimeout(() => playTone(1320, 0.1, 'square', 0.15), 60);
+    setTimeout(() => playTone(1760, 0.15, 'square', 0.12), 120);
+    setTimeout(() => playNoise(0.1, 0.15), 120);
+}
+
+function playSecondWind() {
+    playTone(220, 0.3, 'triangle', 0.12);
+    setTimeout(() => playTone(330, 0.3, 'triangle', 0.12), 200);
+    setTimeout(() => playTone(440, 0.3, 'triangle', 0.12), 400);
+    setTimeout(() => playTone(660, 0.5, 'triangle', 0.15), 600);
+}
+
+function playKnowledgeAura() {
+    playTone(660, 0.2, 'sine', 0.08);
+    setTimeout(() => playTone(880, 0.2, 'sine', 0.08), 150);
+    setTimeout(() => playTone(1100, 0.3, 'sine', 0.06), 300);
+}
+
+function playComboSound(combo) {
+    const baseFreq = 500 + Math.min(combo, 15) * 40;
+    playTone(baseFreq, 0.1, 'square', 0.1);
+    setTimeout(() => playTone(baseFreq * 1.25, 0.1, 'square', 0.1), 60);
+}
+
+function playTimerTick(timeLeft) {
+    if (timeLeft > 3) return;
+    const freq = 600 + (3 - timeLeft) * 200;
+    playTone(freq, 0.04, 'square', 0.06);
+}
+
+function playHeartbeat() {
+    playTone(60, 0.15, 'sine', 0.15);
+    setTimeout(() => playTone(50, 0.2, 'sine', 0.12), 180);
+}
+
+// Background music system
+let musicInterval = null;
+let musicNoteIndex = 0;
+const MUSIC_PATTERNS = {
+    tier1: { notes: [262, 330, 392, 330, 294, 349, 392, 349], tempo: 280, type: 'triangle', vol: 0.04 },
+    tier2: { notes: [330, 392, 494, 392, 349, 440, 494, 440], tempo: 250, type: 'triangle', vol: 0.04 },
+    tier3: { notes: [392, 494, 587, 494, 440, 523, 659, 523], tempo: 220, type: 'square', vol: 0.035 },
+    tier4: { notes: [494, 587, 740, 587, 523, 659, 784, 659], tempo: 200, type: 'square', vol: 0.03 },
+};
+
+function getMusicTier(grade) {
+    if (grade <= 2) return 'tier1';
+    if (grade <= 5) return 'tier2';
+    if (grade <= 8) return 'tier3';
+    return 'tier4';
+}
+
+function startMusic(grade, isBossMusic) {
+    stopMusic();
+    if (masterVolume === 0) return;
+    const tier = getMusicTier(grade);
+    const pattern = MUSIC_PATTERNS[tier];
+    const tempo = isBossMusic ? pattern.tempo * 0.7 : pattern.tempo;
+    const freqMult = isBossMusic ? 1.25 : 1;
+    musicNoteIndex = 0;
+    musicInterval = setInterval(() => {
+        if (masterVolume === 0) return;
+        const note = pattern.notes[musicNoteIndex % pattern.notes.length] * freqMult;
+        playTone(note, tempo / 1000 * 0.8, pattern.type, pattern.vol);
+        musicNoteIndex++;
+    }, tempo);
+}
+
+function stopMusic() {
+    if (musicInterval) { clearInterval(musicInterval); musicInterval = null; }
+}
+
+let heartbeatInterval = null;
+function startHeartbeat() {
+    stopHeartbeat();
+    heartbeatInterval = setInterval(() => { if (masterVolume > 0) playHeartbeat(); }, 800);
+}
+function stopHeartbeat() {
+    if (heartbeatInterval) { clearInterval(heartbeatInterval); heartbeatInterval = null; }
+}
+
+// ============================================================
+// SECTION 3: CONSTANTS & CONFIGURATION
+// ============================================================
+const GRADES = [
+    { name: 'Kindergarten', timerBase: 12, timerBoss: 15, bossHP: 5, enemyHP: 1 },
+    { name: '1st Grade',    timerBase: 11, timerBoss: 14, bossHP: 5, enemyHP: 1 },
+    { name: '2nd Grade',    timerBase: 11, timerBoss: 14, bossHP: 6, enemyHP: 1 },
+    { name: '3rd Grade',    timerBase: 10, timerBoss: 13, bossHP: 6, enemyHP: 2 },
+    { name: '4th Grade',    timerBase: 10, timerBoss: 13, bossHP: 7, enemyHP: 2 },
+    { name: '5th Grade',    timerBase: 9,  timerBoss: 12, bossHP: 7, enemyHP: 2 },
+    { name: '6th Grade',    timerBase: 8,  timerBoss: 11, bossHP: 8, enemyHP: 2 },
+    { name: '7th Grade',    timerBase: 8,  timerBoss: 11, bossHP: 8, enemyHP: 3 },
+    { name: '8th Grade',    timerBase: 7,  timerBoss: 10, bossHP: 9, enemyHP: 3 },
+    { name: '9th Grade',    timerBase: 7,  timerBoss: 10, bossHP: 9, enemyHP: 3 },
+    { name: '10th Grade',   timerBase: 7,  timerBoss: 10, bossHP: 10, enemyHP: 3 },
+    { name: '11th Grade',   timerBase: 7,  timerBoss: 9,  bossHP: 10, enemyHP: 3 },
+    { name: '12th Grade',   timerBase: 7,  timerBoss: 9,  bossHP: 10, enemyHP: 3 },
+];
+
+function getEnemyCount(grade) { return 6 + Math.floor(grade / 2); }
+
+const TEACHERS = [
+    { name: 'Ms. Doodlebug',       title: 'Kindergarten Keeper',    color: '#ff9ecf', accent: '#ffcce5' },
+    { name: 'Mr. Pencilsworth',     title: 'First Grade Phantom',    color: '#ffd700', accent: '#fff4a3' },
+    { name: 'Mrs. Chalkdust',       title: 'Second Grade Sentinel',  color: '#e0e0e0', accent: '#ffffff' },
+    { name: 'Dr. Eraserhead',       title: 'Third Grade Guardian',   color: '#ff6b6b', accent: '#ffa0a0' },
+    { name: 'Coach Calculon',       title: 'Fourth Grade Fury',      color: '#4ecdc4', accent: '#7eddd6' },
+    { name: 'Professor Bookworm',   title: 'Fifth Grade Fiend',      color: '#a855f7', accent: '#c49bfa' },
+    { name: 'Ms. Protractor',       title: 'Sixth Grade Sorcerer',   color: '#f97316', accent: '#fbb473' },
+    { name: 'Mr. Algebraic',        title: 'Seventh Grade Specter',  color: '#06b6d4', accent: '#5cd5e8' },
+    { name: 'Mrs. Hypothesis',      title: 'Eighth Grade Horror',    color: '#84cc16', accent: '#b3e04a' },
+    { name: 'Dr. Parabola',         title: 'Ninth Grade Nightmare',  color: '#ec4899', accent: '#f48cbe' },
+    { name: 'Professor Logarithm',  title: 'Tenth Grade Terror',     color: '#8b5cf6', accent: '#af8ef8' },
+    { name: 'Ms. Derivative',       title: 'Eleventh Grade Enigma',  color: '#14b8a6', accent: '#5dd3c5' },
+    { name: 'The Superintendent',   title: 'Final Exam Overlord',    color: '#ef4444', accent: '#f87171' },
+];
+
+const COLORS = {
+    bgDark: '#0a0a12', bgMid: '#141428', bgLight: '#1e1e3a',
+    textWhite: '#e8e8f0', textDim: '#8888a0', textGold: '#ffd700',
+    hpFull: '#40e0a0', hpMid: '#f0c040', hpLow: '#f04040',
+    timerFull: '#40c0e0', timerMid: '#f0c040', timerLow: '#f04040',
+    parry: '#ffffff', damage: '#ff4444',
+    panelBg: '#12122a', panelBorder: '#2a2a50',
+    playerCloak: '#4488cc', playerAccent: '#aaccee',
+    enemyDefault: '#cc6644', enemyAccent: '#ddaa88',
+    vignette: 'rgba(0,0,0,0.6)',
+    mathParry: '#4488ff', spellingParry: '#ffd700',
+    critical: '#ff44ff', heal: '#44ff88',
+};
+
+const STUDENT_NAMES = [
+    'Wobblekins', 'Snickerdoodle', 'Bumblefuzz', 'Gigglepants', 'Noodlebrain',
+    'Ditzywhistle', 'Puddlejump', 'Squigglesworth', 'Bumblethorn', 'Crumbcake',
+    'Fizzlestick', 'Wobbleweed', 'Tumbletoes', 'Doodleflop', 'Wigglesnort',
+    'Blinkyboo', 'Scribblehead', 'Mumblejaw', 'Peppertwist', 'Rattlebones',
+    'Fumbletwig', 'Snoozelump', 'Jitterbug', 'Clomperfoot', 'Flickerbean',
+    'Gobsmacker', 'Hootsworth', 'Icklepick', 'Jumbletop', 'Kerfuffle',
+    'Lollygagger', 'Muffintop', 'Nimblenose', 'Oinksworth', 'Puddingpop',
+];
+
+const PLAYER_BASE_HP = 5;
+const MASTERY_THRESHOLD = 3;
+const MASTERY_BONUS_TIME = 3;
+
+const UPGRADE_DEFS = [
+    { id: 'ironMask',       name: 'Iron Mask',       desc: '+1 Max HP',                      stackable: true,  max: 3 },
+    { id: 'scholarFocus',   name: "Scholar's Focus",  desc: '+2s all timers',                  stackable: true,  max: 3 },
+    { id: 'comboMaster',    name: 'Combo Master',    desc: 'Combos start at 2x',              stackable: false, max: 1 },
+    { id: 'quickQuill',     name: 'Quick Quill',     desc: '+1s spelling display',             stackable: false, max: 1 },
+    { id: 'parryEcho',      name: 'Parry Echo',      desc: '+1 damage per parry',              stackable: true,  max: 2 },
+    { id: 'knowledgeAura',  name: 'Knowledge Aura',  desc: 'Auto-parry 1st Q per enemy',      stackable: false, max: 1 },
+    { id: 'secondWind',     name: 'Second Wind',     desc: 'Revive once with 1 HP per grade',  stackable: false, max: 1 },
+    { id: 'masteryBoost',   name: 'Mastery Boost',   desc: 'Mastered Qs give +5s (was +3s)',   stackable: false, max: 1 },
+    { id: 'intimidation',   name: 'Intimidation',    desc: 'Enemies start -1 HP (min 1)',      stackable: true,  max: 2 },
+];
+
+// ============================================================
+// SECTION 4: QUESTION GENERATION
+// ============================================================
+const SPELLING_WORDS = {
+    0: ['cat','dog','sun','hat','red','big','run','sit','cup','fun','map','bed','pig','hop','net','box','pen','leg','mom','dad','bus','top'],
+    1: ['jump','play','fish','tree','book','hand','star','moon','cake','rain','blue','frog','ship','nest','lamp','flag','drum','milk','bell','king','duck','pond'],
+    2: ['water','happy','green','house','about','plant','story','under','brave','dream','climb','funny','river','mouse','stone','chair','dance','fruit','paint','candy','teeth','wheel'],
+    3: ['friend','school','garden','animal','before','family','listen','number','people','please','island','bridge','castle','forest','dragon','orange','pocket','rocket','silver','turtle','wizard','blanket'],
+    4: ['believe','through','thought','problem','because','country','example','picture','special','teacher','library','million','natural','popular','weather','ancient','captain','diamond','excited','harvest','kitchen','mystery'],
+    5: ['adventure','beautiful','character','different','education','important','knowledge','paragraph','recognize','something','thousand','community','dangerous','excellent','furniture','guarantee','imaginary','jealousy','landscape','necessary'],
+    6: ['accommodate','accomplish','approximate','collaborate','communicate','demonstrate','environment','furthermore','immediately','investigate','observation','participate','questionnaire','temperature','accidentally','bibliography','civilization','dramatically','entertainment','geographical'],
+    7: ['acknowledge','circumstance','controversial','determination','electromagnetic','extraordinary','hypothetical','independently','misconception','nevertheless','predominant','significantly','technological','unprecedented','appropriately','biodiversity','comprehensive','dissatisfied','exaggeration','fundamentally'],
+    8: ['acquaintance','bibliography','characteristic','conscientious','deterioration','entrepreneurial','fluorescent','gubernatorial','heterogeneous','idiosyncratic','juxtaposition','knowledgeable','miscellaneous','onomatopoeia','pharmaceutical','reconnaissance','sophisticated','unprecedented','ventriloquist','xylophone'],
+    9: ['accommodation','archaeological','bourgeoisie','chrysanthemum','connoisseur','disproportionate','equilibrium','hieroglyphics','incomprehensible','kaleidoscope','metamorphosis','neurological','ostentatious','parallelogram','quintessential','reconnaissance','surveillance','thermodynamic','unequivocally','verisimilitude'],
+    10: ['antidisestablishment','bureaucratic','cardiovascular','electromagnetic','extraterrestrial','gastroenterology','hypersensitivity','intercontinental','jurisprudence','microbiology','neuropsychology','ophthalmologist','psychophysiology','responsibility','simultaneously','thermodynamics','unconstitutional','vulnerability','entrepreneurship','microorganism'],
+    11: ['anthropomorphism','compartmentalize','disproportionately','electroencephalogram','incomprehensibility','intercommunication','neurophysiological','parliamentarian','psychopharmacology','socioeconomic','telecommunications','uncharacteristically','biodegradable','counterproductive','disestablishment','electromagnetism','existentialism','historiography','impressionistic','microelectronics'],
+    12: ['antidisestablishmentarianism','electroencephalography','honorificabilitudinity','incomprehensibilities','otorhinolaryngology','psychoneuroimmunology','counterrevolutionary','deinstitutionalization','immunoelectrophoresis','micropalaeontology','neuropsychopharmacology','prestidigitation','transubstantiation','characteristically','disenfranchisement','electrophysiological','internationalization','oversimplification','phosphorescence','unconscionability'],
+};
+
+function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function randChoice(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function generateMathQuestion(grade) {
+    let q, a;
+    switch (grade) {
+        case 0: { const type = randInt(0, 2); if (type === 0) { const n = randInt(1, 5); const m = randInt(1, 5 - n); q = `${n} + ${m} = ?`; a = String(n + m); } else if (type === 1) { const n = randInt(2, 5); const m = randInt(1, n); q = `${n} - ${m} = ?`; a = String(n - m); } else { const n = randInt(2, 10); q = `Count: How many fingers is ${n}?`; a = String(n); } break; }
+        case 1: { const type = randInt(0, 1); if (type === 0) { const n = randInt(1, 10); const m = randInt(1, 10); q = `${n} + ${m} = ?`; a = String(n + m); } else { const n = randInt(5, 18); const m = randInt(1, Math.min(n, 9)); q = `${n} - ${m} = ?`; a = String(n - m); } break; }
+        case 2: { const type = randInt(0, 2); if (type === 0) { const n = randInt(10, 50); const m = randInt(10, 50); q = `${n} + ${m} = ?`; a = String(n + m); } else if (type === 1) { const n = randInt(20, 99); const m = randInt(1, Math.min(n, 30)); q = `${n} - ${m} = ?`; a = String(n - m); } else { const n = randInt(1, 5); const m = randInt(1, 5); q = `${n} × ${m} = ?`; a = String(n * m); } break; }
+        case 3: { const type = randInt(0, 1); if (type === 0) { const n = randInt(2, 10); const m = randInt(2, 10); q = `${n} × ${m} = ?`; a = String(n * m); } else { const m = randInt(2, 10); const r = randInt(1, 10); const n = m * r; q = `${n} ÷ ${m} = ?`; a = String(r); } break; }
+        case 4: { const type = randInt(0, 2); if (type === 0) { const n = randInt(10, 50); const m = randInt(2, 9); q = `${n} × ${m} = ?`; a = String(n * m); } else if (type === 1) { const m = randInt(2, 9); const r = randInt(10, 30); const n = m * r; q = `${n} ÷ ${m} = ?`; a = String(r); } else { const d = randInt(2, 8); const n1 = randInt(1, d - 1); const n2 = randInt(1, d - 1); q = `${n1}/${d} + ${n2}/${d} = ? (as fraction like 3/${d})`; a = `${n1 + n2}/${d}`; } break; }
+        case 5: { const type = randInt(0, 2); if (type === 0) { const n1 = randInt(1, 15); const d1 = randInt(1, 9); const n2 = randInt(1, 10); const d2 = randInt(1, 9); const realSum = parseFloat(`${n1}.${d1}`) + parseFloat(`${n2}.${d2}`); q = `${n1}.${d1} + ${n2}.${d2} = ?`; a = String(Math.round(realSum * 10) / 10); } else if (type === 1) { const pct = randChoice([10, 20, 25, 50]); const num = randInt(2, 20) * (100 / pct); q = `What is ${pct}% of ${num}?`; a = String(num * pct / 100); } else { const x = randInt(2, 5); const y = randInt(1, 5); const z = randInt(1, 5); q = `${x} × ${y} + ${z} = ?`; a = String(x * y + z); } break; }
+        case 6: { const type = randInt(0, 2); if (type === 0) { const n = randInt(-10, -1); const m = randInt(1, 10); q = `${n} + ${m} = ?`; a = String(n + m); } else if (type === 1) { const b = randInt(2, 5); const e = randInt(2, 3); q = `${b}^${e} = ?`; a = String(Math.pow(b, e)); } else { const n = randInt(-8, -1); const m = randInt(-8, -1); q = `${n} × ${m} = ?`; a = String(n * m); } break; }
+        case 7: { const type = randInt(0, 2); if (type === 0) { const x = randInt(1, 15); const b = randInt(1, 10); const c = randInt(1, 10); q = `Solve: ${c}x + ${b} = ${c * x + b}. x = ?`; a = String(x); } else if (type === 1) { const x = randInt(-10, 10); const b = randInt(1, 12); q = `Solve: x + ${b} = ${x + b}. x = ?`; a = String(x); } else { const x = randInt(2, 12); const c = randInt(2, 5); q = `Solve: ${c}x = ${c * x}. x = ?`; a = String(x); } break; }
+        case 8: { const type = randInt(0, 2); if (type === 0) { const trips = [[3,4,5],[5,12,13],[6,8,10],[8,15,17]]; const t = randChoice(trips); const hide = randInt(0, 2); if (hide === 0) { q = `Right triangle: a=?, b=${t[1]}, c=${t[2]}. a=?`; a = String(t[0]); } else if (hide === 1) { q = `Right triangle: a=${t[0]}, b=?, c=${t[2]}. b=?`; a = String(t[1]); } else { q = `Right triangle: a=${t[0]}, b=${t[1]}, c=?`; a = String(t[2]); } } else if (type === 1) { const m = randInt(1, 5); const b = randInt(-5, 5); const x = randInt(1, 8); q = `If y = ${m}x + ${b}, what is y when x = ${x}?`; a = String(m * x + b); } else { const x = randInt(1, 8); const y = randInt(1, 8); q = `Solve: x + y = ${x + y}, x - y = ${x - y}. What is x?`; a = String(x); } break; }
+        case 9: { const type = randInt(0, 2); if (type === 0) { const perf = [1,4,9,16,25,36,49,64,81,100,121,144]; const n = randChoice(perf); q = `√${n} = ?`; a = String(Math.sqrt(n)); } else if (type === 1) { const r1 = randInt(1, 6); const r2 = randInt(1, 6); q = `x² - ${r1 + r2}x + ${r1 * r2} = 0. Smallest x = ?`; a = String(Math.min(r1, r2)); } else { const c = randInt(1, 10) * 2; q = `Solve: 2x + 3 > ${3 + c}. x > ?`; a = String(c / 2); } break; }
+        case 10: { const type = randInt(0, 2); if (type === 0) { const r = randInt(1, 10); q = `Area of circle with radius ${r}? (round to nearest integer, use π≈3.14)`; a = String(Math.round(Math.PI * r * r)); } else if (type === 1) { const b = randInt(2, 5); const exp = randInt(2, 4); q = `log base ${b} of ${Math.pow(b, exp)} = ?`; a = String(exp); } else { const trig = randChoice([{q:'What is sin(30°)? (as fraction)',a:'1/2'},{q:'What is cos(60°)? (as fraction)',a:'1/2'},{q:'What is tan(45°)?',a:'1'},{q:'What is sin(90°)?',a:'1'},{q:'What is cos(0°)?',a:'1'}]); q = trig.q; a = trig.a; } break; }
+        case 11: { const type = randInt(0, 2); if (type === 0) { const a1 = randInt(1, 5); const d = randInt(1, 5); const n = randInt(5, 10); q = `Arithmetic sequence: first term ${a1}, common diff ${d}. What is term ${n}?`; a = String(a1 + (n - 1) * d); } else if (type === 1) { const n = randInt(1, 6); q = `What is ${n}! (${n} factorial)?`; let f = 1; for (let i = 2; i <= n; i++) f *= i; a = String(f); } else { const base = randInt(2, 4); const r = randInt(2, 3); const n = randInt(3, 5); q = `Geometric sequence: first=${base}, ratio=${r}. Term ${n}=?`; a = String(base * Math.pow(r, n - 1)); } break; }
+        case 12: { const type = randInt(0, 2); if (type === 0) { const co = randInt(1, 5); const exp = randInt(2, 5); q = `Derivative of ${co}x^${exp} = ? (format: ${co * exp}x^${exp - 1})`; a = `${co * exp}x^${exp - 1}`; } else if (type === 1) { const co = randInt(1, 4); const exp = randInt(1, 3); const newExp = exp + 1; const num = co; const den = newExp; const g = gcdFn(num, den); if (num / g === den / g) { a = `x^${newExp}`; } else if (den / g === 1) { a = `${num / g}x^${newExp}`; } else { a = `${num / g}/${den / g}x^${newExp}`; } q = `Integral of ${co}x^${exp} dx = ? (omit +C, format: ax^b)`; } else { const n = randInt(2, 6); q = `What is the sum of integers from 1 to ${n * 10}? (use formula n(n+1)/2)`; const s = n * 10; a = String(s * (s + 1) / 2); } break; }
+    }
+    return { question: q, answer: a, type: 'math' };
+}
+
+function gcdFn(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a; }
+
+function generateSpellingQuestion(grade) {
+    const words = SPELLING_WORDS[grade] || SPELLING_WORDS[0];
+    const word = randChoice(words);
+    const showTime = grade <= 2 ? 5 : grade <= 5 ? 3.5 : 2.5;
+    return { question: word, answer: word.toLowerCase(), type: 'spelling', displayWord: word, showTimer: showTime, initialShowTimer: showTime };
+}
+
+function getQuestionGrade(playerGrade, enemyIndex, totalEnemies) {
+    const third = totalEnemies / 3;
+    if (enemyIndex < third) return Math.max(0, playerGrade - 1);
+    if (enemyIndex < third * 2) return playerGrade;
+    return Math.random() < 0.4 && playerGrade < 12 ? playerGrade + 1 : playerGrade;
+}
+
+function generateQuestion(grade, mode) {
+    mode = mode || 'both';
+    if (mode === 'math') return generateMathQuestion(grade);
+    if (mode === 'spelling') return generateSpellingQuestion(grade);
+    if (mode === 'challenge') {
+        const q = Math.random() < 0.5 ? generateMathQuestion(grade) : generateSpellingQuestion(grade);
+        q.challengeMode = true;
+        return q;
+    }
+    return Math.random() < 0.5 ? generateMathQuestion(grade) : generateSpellingQuestion(grade);
+}
+
+function normalizeAnswer(str) {
+    return str.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function getQuestionHash(q) {
+    return q.type + ':' + q.question.substring(0, 40);
+}
+
+// ============================================================
+// SECTION 5: GAME STATE & VARIABLES
+// ============================================================
+const STATES = { menu: 'menu', gradeSelect: 'gradeSelect', subjectSelect: 'subjectSelect', combat: 'combat', bossIntro: 'bossIntro', bossFight: 'bossFight', celebration: 'celebration', upgradeSelect: 'upgradeSelect', death: 'death', studyHall: 'studyHall', victory: 'victory' };
+let gameState = STATES.menu;
+let prevState = null;
+let paused = false;
+
+// Game mode
+let gameMode = 'both'; // 'both','math','spelling','challenge'
+const SUBJECT_OPTIONS = [
+    { id: 'both', name: 'Both Subjects', desc: 'Math & Spelling mixed' },
+    { id: 'math', name: 'Math Only', desc: 'Numbers and equations' },
+    { id: 'spelling', name: 'Spelling Only', desc: 'Words and letters' },
+    { id: 'challenge', name: 'Challenge Mode', desc: 'Both subjects, -2s timers' },
+];
+
+// Player state
+let playerMaxHP = PLAYER_BASE_HP;
+let playerHP = PLAYER_BASE_HP;
+let playerGrade = 0;
+let playerCombo = 0;
+let playerBestCombo = 0;
+let playerAnim = { phase: 0, action: 'idle', actionTimer: 0 };
+
+// Run upgrades
+let runUpgrades = {};
+
+// Streak shield
+let hasStreakShield = false;
+let shieldJustBroke = false;
+
+// Second wind
+let secondWindAvailable = false;
+let secondWindUsed = false;
+
+// Knowledge aura
+let auraUsedThisEnemy = false;
+
+// Critical hit
+let lastAnswerWasCritical = false;
+
+// Enemy state
+let enemyHP = 1;
+let enemyMaxHP = 1;
+let enemyName = '';
+let enemyConfig = {};
+let enemyType = 'normal'; // 'normal','fast','heavy'
+let enemyAnim = { phase: 0, action: 'idle', actionTimer: 0, swingProgress: 0 };
+let enemiesDefeated = 0;
+let enemiesPerGrade = 10;
+let isBoss = false;
+let bossEnraged = false;
+
+// Question state
+let currentQuestion = null;
+let typedAnswer = '';
+let questionTimer = 0;
+let questionTimerMax = 0;
+let questionActive = false;
+let spellingShowPhase = false;
+let spellingShowTimer = 0;
+let showingCorrectAnswer = false;
+let correctAnswerTimer = 0;
+let correctAnswerText = '';
+let lastTickTime = 0;
+
+// Hint system
+let hintRevealed = false;
+let hintTimer = 0;
+
+// On-screen keyboard for K-2
+let hoveredKey = null;
+let mouseX = 0, mouseY = 0;
+
+// Stats tracking
+let gradeCorrect = 0;
+let gradeTotal = 0;
+let gradeDamageTaken = 0;
+let lastGradeCorrect = 0;
+let lastGradeTotal = 0;
+let missedQuestions = [];
+let gradeRank = 'C';
+
+// Animation state
+let shakeAmount = 0;
+let shakeTimer = 0;
+let particles = [];
+let floatingTexts = [];
+let ambientParticles = [];
+let flashAlpha = 0;
+let flashColor = '#ffffff';
+let deathPieces = [];
+
+// Combat animation state
+let combatAnimPhase = 'idle';
+let combatAnimTimer = 0;
+let enemyKnockbackX = 0;
+let enemyKnockbackRot = 0;
+let playerStaggerX = 0;
+let giantText = '';
+let giantTextAlpha = 0;
+let giantTextColor = '#ffffff';
+let giantTextShake = 0;
+let bossStaggerX = 0;
+let bossFlipY = 0;
+let bossFlipRot = 0;
+let splatAlpha = 0;
+let playerJumpY = 0;
+let playerSpinRot = 0;
+let askedQuestions = new Set();
+
+// Boss intro state
+let bossIntroTimer = 0;
+let bossIntroPhase = 0;
+
+// Celebration state
+let celebrationTimer = 0;
+let confetti = [];
+
+// Death state
+let deathTimer = 0;
+let maskCrackPhase = 0;
+let deathMenuSelection = 0;
+let deathMenuOptions = [];
+
+// Upgrade select state
+let upgradeChoices = [];
+let upgradeSelectCursor = 0;
+
+// Menu state
+let menuSelection = 0;
+let menuOptions = ['New Game', 'Continue'];
+let gradeSelectCursor = 0;
+let subjectSelectCursor = 0;
+let canContinue = false;
+
+// Study hall state
+let studyHallPage = 0;
+
+// Timing
+let lastTime = 0;
+let deltaTime = 0;
+let gameTime = 0;
+
+// ============================================================
+// SECTION 6: SAVE/LOAD SYSTEM
+// ============================================================
+const SAVE_KEY = 'rogueSchool_save';
+
+function getDefaultSave() {
+    return {
+        highestGrade: 0, attempts: [], mastery: {},
+        totalCorrect: 0, totalWrong: 0, bestCombo: 0,
+        gradeAttempts: {}, runUpgrades: {},
+        journal: [], lastGradeScore: {},
+        mathCorrect: 0, mathTotal: 0,
+        spellCorrect: 0, spellTotal: 0,
+        bestRanks: {},
+    };
+}
+
+let saveData = getDefaultSave();
+
+function loadProgress() {
+    try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) saveData = { ...getDefaultSave(), ...JSON.parse(raw) };
+    } catch (e) { saveData = getDefaultSave(); }
+    canContinue = saveData.highestGrade > 0;
+    if (canContinue && !menuOptions.includes('Continue')) {
+        menuOptions = ['Continue', 'New Game'];
+    }
+    runUpgrades = saveData.runUpgrades || {};
+}
+
+function saveProgress() {
+    saveData.runUpgrades = runUpgrades;
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(saveData)); } catch (e) {}
+}
+
+function recordAnswer(questionHash, correct, qType) {
+    if (!saveData.mastery[questionHash]) saveData.mastery[questionHash] = { correct: 0, wrong: 0 };
+    if (correct) {
+        saveData.mastery[questionHash].correct++;
+        saveData.totalCorrect++;
+        if (qType === 'math') saveData.mathCorrect++;
+        if (qType === 'spelling') saveData.spellCorrect++;
+    } else {
+        saveData.mastery[questionHash].wrong++;
+        saveData.totalWrong++;
+    }
+    if (qType === 'math') saveData.mathTotal++;
+    if (qType === 'spelling') saveData.spellTotal++;
+    saveProgress();
+}
+
+function isMastered(questionHash) {
+    const m = saveData.mastery[questionHash];
+    return m && m.correct >= MASTERY_THRESHOLD;
+}
+
+function getUpgradeCount(id) { return runUpgrades[id] || 0; }
+
+function getMercyBonuses(grade) {
+    const att = (saveData.gradeAttempts[grade] || 0);
+    return {
+        bonusHP: att >= 2 ? 1 : 0,
+        bonusTimer: att >= 3 ? 1.5 : 0,
+        enemyHPReduction: att >= 4 ? 1 : 0,
+        bossHPReduction: att >= 5 ? 2 : 0,
+        canSkipToBoss: att >= 6,
+        attempt: att,
+    };
+}
+
+function calculatePlayerMaxHP() {
+    return PLAYER_BASE_HP + getUpgradeCount('ironMask') + getMercyBonuses(playerGrade).bonusHP;
+}
+
+function calculateRank(correct, total, damageTaken) {
+    if (total === 0) return 'C';
+    const accuracy = correct / total;
+    const score = accuracy * 100 - damageTaken * 10;
+    if (score >= 90) return 'S';
+    if (score >= 75) return 'A';
+    if (score >= 55) return 'B';
+    return 'C';
+}
+
+// ============================================================
+// SECTION 7: VISUAL EFFECTS
+// ============================================================
+function triggerShake(amount, duration) { shakeAmount = amount || 8; shakeTimer = duration || 0.3; }
+function triggerFlash(color, alpha) { flashColor = color || '#ffffff'; flashAlpha = alpha || 0.4; }
+
+function spawnParticles(x, y, count, color, speed, life) {
+    for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const spd = (speed || 100) * (0.5 + Math.random());
+        particles.push({ x, y, vx: Math.cos(angle) * spd, vy: Math.sin(angle) * spd, life: (life || 0.8) * (0.5 + Math.random()), maxLife: life || 0.8, color: color || '#ffffff', size: 2 + Math.random() * 4 });
+    }
+}
+
+function spawnFloatingText(x, y, text, color, size) {
+    floatingTexts.push({ x, y, text, color: color || '#ffffff', size: size || 24, life: 1.5, maxLife: 1.5, vy: -60 });
+}
+
+function spawnParryEffect(x, y, qType) {
+    const col = qType === 'math' ? COLORS.mathParry : qType === 'spelling' ? COLORS.spellingParry : '#ffffff';
+    spawnParticles(x, y, 20, col, 200, 0.5);
+    spawnParticles(x, y, 10, '#ffd700', 150, 0.4);
+    triggerShake(6, 0.2);
+    triggerFlash(col, 0.3);
+}
+
+function spawnDamageEffect(x, y) {
+    spawnParticles(x, y, 15, '#ff4444', 150, 0.6);
+    spawnParticles(x, y, 5, '#ff8800', 100, 0.4);
+    triggerShake(10, 0.35);
+    triggerFlash('#ff0000', 0.2);
+}
+
+function spawnCriticalEffect(x, y) {
+    spawnParticles(x, y, 30, COLORS.critical, 250, 0.6);
+    spawnParticles(x, y, 15, '#ffffff', 200, 0.4);
+    triggerShake(10, 0.3);
+    triggerFlash(COLORS.critical, 0.4);
+}
+
+function spawnHealEffect(x, y) {
+    for (let i = 0; i < 12; i++) {
+        const angle = (i / 12) * Math.PI * 2;
+        particles.push({ x: x + Math.cos(angle) * 30, y: y + Math.sin(angle) * 30, vx: Math.cos(angle) * 40, vy: -60 - Math.random() * 40, life: 1, maxLife: 1, color: COLORS.heal, size: 3 + Math.random() * 3 });
+    }
+}
+
+function spawnShieldBreakEffect(x, y) {
+    for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        particles.push({ x, y, vx: Math.cos(angle) * 150, vy: Math.sin(angle) * 150, life: 0.6, maxLife: 0.6, color: '#4488ff', size: 4 + Math.random() * 4 });
+    }
+    spawnParticles(x, y, 10, '#88aaff', 100, 0.4);
+}
+
+function spawnDeathPieces(cx, cy) {
+    deathPieces = [];
+    for (let i = 0; i < 12; i++) {
+        const angle = (i / 12) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+        const dist = 10 + Math.random() * 20;
+        deathPieces.push({
+            x: cx + Math.cos(angle) * dist * 0.3,
+            y: cy + Math.sin(angle) * dist * 0.3,
+            vx: Math.cos(angle) * (80 + Math.random() * 120),
+            vy: Math.sin(angle) * (80 + Math.random() * 120) - 100,
+            rot: Math.random() * Math.PI * 2,
+            rotSpd: (Math.random() - 0.5) * 12,
+            size: 8 + Math.random() * 15,
+            color: i % 3 === 0 ? '#c0c0d0' : i % 3 === 1 ? '#a0a0b0' : '#e0e0f0',
+        });
+    }
+}
+
+function initAmbientParticles() {
+    ambientParticles = [];
+    for (let i = 0; i < 30; i++) {
+        ambientParticles.push({
+            x: Math.random() * W, y: Math.random() * H,
+            vx: (Math.random() - 0.5) * 15, vy: -10 - Math.random() * 20,
+            size: 1 + Math.random() * 2, alpha: 0.1 + Math.random() * 0.3
+        });
+    }
+}
+
+function spawnConfetti(count) {
+    for (let i = 0; i < (count || 80); i++) {
+        confetti.push({
+            x: Math.random() * W, y: -20 - Math.random() * 200,
+            vx: (Math.random() - 0.5) * 100, vy: 80 + Math.random() * 150,
+            rot: Math.random() * Math.PI * 2, rotSpd: (Math.random() - 0.5) * 8,
+            color: randChoice(['#ff4444','#44ff44','#4444ff','#ffff44','#ff44ff','#44ffff','#ffd700','#ff8800']),
+            w: 4 + Math.random() * 6, h: 8 + Math.random() * 10, life: 4 + Math.random() * 2
+        });
+    }
+}
+
+// ============================================================
+// SECTION 8: CHARACTER DRAWING - HOLLOW KNIGHT STYLE
+// ============================================================
+function drawMask(cx, cy, scale, eyeStyle, color, accentColor) {
+    const s = scale || 1;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 28, 34, 0, 0, Math.PI * 2);
+    ctx.fillStyle = color || '#d0d0e0';
+    ctx.fill();
+    ctx.strokeStyle = '#2a2a40';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-12, -30); ctx.lineTo(-8, -48); ctx.lineTo(-4, -32);
+    ctx.fillStyle = color || '#d0d0e0'; ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(4, -32); ctx.lineTo(8, -48); ctx.lineTo(12, -30);
+    ctx.fill(); ctx.stroke();
+    if (eyeStyle === 'angry') {
+        ctx.beginPath(); ctx.ellipse(-10, -4, 6, 9, -0.2, 0, Math.PI * 2); ctx.fillStyle = '#0a0a1a'; ctx.fill();
+        ctx.beginPath(); ctx.ellipse(10, -4, 6, 9, 0.2, 0, Math.PI * 2); ctx.fill();
+    } else {
+        ctx.beginPath(); ctx.ellipse(-10, -2, 5, 8, 0, 0, Math.PI * 2); ctx.fillStyle = '#0a0a1a'; ctx.fill();
+        ctx.beginPath(); ctx.ellipse(10, -2, 5, 8, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function drawCloak(cx, cy, scale, cloakColor, animPhase) {
+    const s = scale || 1;
+    const bob = Math.sin(animPhase * 2) * 3;
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+    ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.moveTo(-20, 0);
+    ctx.quadraticCurveTo(-25, 40, -18, 70);
+    ctx.lineTo(18, 70);
+    ctx.quadraticCurveTo(25, 40, 20, 0);
+    ctx.closePath();
+    ctx.fillStyle = cloakColor || COLORS.enemyDefault;
+    ctx.fill();
+    ctx.strokeStyle = '#1a1a30';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-10, 10);
+    ctx.quadraticCurveTo(-12, 40, -8, 65);
+    ctx.lineTo(8, 65);
+    ctx.quadraticCurveTo(12, 40, 10, 10);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fill();
+    ctx.restore();
+}
+
+function drawSword(cx, cy, scale, rotation, color, glowColor) {
+    const s = scale || 1;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.rotate(rotation || 0);
+    if (glowColor) { ctx.shadowColor = glowColor; ctx.shadowBlur = 18; }
+    ctx.beginPath();
+    ctx.moveTo(-10, 0); ctx.lineTo(-8, -120); ctx.lineTo(0, -160); ctx.lineTo(8, -120); ctx.lineTo(10, 0);
+    ctx.closePath();
+    ctx.fillStyle = color || '#c0c0d0'; ctx.fill();
+    ctx.strokeStyle = '#888'; ctx.lineWidth = 1; ctx.stroke();
+    if (glowColor) {
+        ctx.strokeStyle = glowColor; ctx.lineWidth = 2; ctx.globalAlpha = 0.6;
+        ctx.beginPath(); ctx.moveTo(0, -155); ctx.lineTo(-7, -120); ctx.lineTo(-9, -10); ctx.stroke();
+        ctx.globalAlpha = 1;
+    }
+    ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+    ctx.beginPath();
+    ctx.moveTo(-24, -4); ctx.lineTo(-20, 4); ctx.lineTo(20, 4); ctx.lineTo(24, -4); ctx.lineTo(20, -8); ctx.lineTo(-20, -8);
+    ctx.closePath(); ctx.fillStyle = '#8888aa'; ctx.fill(); ctx.strokeStyle = '#666688'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#554433'; ctx.fillRect(-4, 4, 8, 28);
+    ctx.strokeStyle = '#776655'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) { const hy = 7 + i * 7; ctx.beginPath(); ctx.moveTo(-4, hy); ctx.lineTo(4, hy + 3); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(0, 35, 5, 0, Math.PI * 2); ctx.fillStyle = '#8888aa'; ctx.fill(); ctx.strokeStyle = '#666688'; ctx.stroke();
+    ctx.restore();
+}
+
+function drawShield(cx, cy, scale) {
+    const s = scale || 1;
+    ctx.save();
+    ctx.translate(cx, cy); ctx.scale(s, s);
+    ctx.beginPath();
+    ctx.moveTo(0, -18); ctx.quadraticCurveTo(18, -14, 16, 5); ctx.quadraticCurveTo(10, 22, 0, 28);
+    ctx.quadraticCurveTo(-10, 22, -16, 5); ctx.quadraticCurveTo(-18, -14, 0, -18); ctx.closePath();
+    ctx.fillStyle = '#3366aa'; ctx.fill(); ctx.strokeStyle = '#557799'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 2); ctx.lineTo(0, 12); ctx.lineTo(-6, 2); ctx.closePath();
+    ctx.fillStyle = '#88bbee'; ctx.fill();
+    // Streak shield glow
+    if (hasStreakShield) {
+        ctx.strokeStyle = '#44ffff'; ctx.lineWidth = 3; ctx.shadowColor = '#44ffff'; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.moveTo(0, -18); ctx.quadraticCurveTo(18, -14, 16, 5); ctx.quadraticCurveTo(10, 22, 0, 28);
+        ctx.quadraticCurveTo(-10, 22, -16, 5); ctx.quadraticCurveTo(-18, -14, 0, -18); ctx.stroke();
+        ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+    }
+    ctx.restore();
+}
+
+function drawComboSwordEffect(cx, cy, combo) {
+    if (combo < 3) return;
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (combo >= 10) {
+        // Fire sword effect
+        for (let i = 0; i < 5; i++) {
+            const fy = -20 - i * 15 - Math.random() * 10;
+            const fx = (Math.random() - 0.5) * 12;
+            const size = 6 + Math.random() * 8;
+            ctx.globalAlpha = 0.4 + Math.random() * 0.3;
+            ctx.fillStyle = i % 2 === 0 ? '#ff4400' : '#ffaa00';
+            ctx.beginPath(); ctx.arc(fx, fy, size, 0, Math.PI * 2); ctx.fill();
+        }
+    } else if (combo >= 5) {
+        // Afterimage trail
+        for (let i = 1; i <= 3; i++) {
+            ctx.globalAlpha = 0.15 / i;
+            ctx.fillStyle = '#4488ff';
+            ctx.fillRect(-15, -80 + i * 5, 30, 80);
+        }
+    } else {
+        // Glow at 3+
+        ctx.globalAlpha = 0.2 + Math.sin(gameTime * 6) * 0.1;
+        ctx.fillStyle = '#4488ff';
+        ctx.shadowColor = '#4488ff'; ctx.shadowBlur = 20;
+        ctx.fillRect(-12, -70, 24, 70);
+        ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+}
+
+function drawEnemyAccessory(cx, cy, grade, scale) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const s = scale || 1;
+    ctx.scale(s, s);
+    if (grade <= 2) {
+        // Oversized backpack
+        ctx.fillStyle = '#8B4513';
+        ctx.fillRect(8, -5, 18, 22);
+        ctx.strokeStyle = '#654321'; ctx.lineWidth = 1; ctx.strokeRect(8, -5, 18, 22);
+        ctx.fillStyle = '#A0522D'; ctx.fillRect(10, -2, 14, 5);
+    } else if (grade <= 5) {
+        // Pencil behind ear
+        ctx.save(); ctx.translate(18, -30); ctx.rotate(0.3);
+        ctx.fillStyle = '#FFD700'; ctx.fillRect(-2, -15, 4, 25);
+        ctx.fillStyle = '#FF69B4'; ctx.fillRect(-2, -18, 4, 5);
+        ctx.fillStyle = '#2F2F2F'; ctx.beginPath(); ctx.moveTo(0, 12); ctx.lineTo(-2, 10); ctx.lineTo(2, 10); ctx.fill();
+        ctx.restore();
+    } else if (grade <= 8) {
+        // Headphones
+        ctx.strokeStyle = '#333'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(0, -35, 22, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+        ctx.fillStyle = '#444'; ctx.fillRect(-25, -30, 8, 14); ctx.fillRect(17, -30, 8, 14);
+    } else if (grade <= 11) {
+        // Hoodie
+        ctx.fillStyle = 'rgba(60,60,80,0.6)';
+        ctx.beginPath(); ctx.ellipse(0, -28, 24, 16, 0, Math.PI, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(50,50,70,0.7)';
+        ctx.beginPath(); ctx.ellipse(0, -28, 18, 12, 0, Math.PI, Math.PI * 2); ctx.fill();
+    } else {
+        // Mini graduation cap
+        ctx.fillStyle = '#1a1a2e';
+        ctx.fillRect(-14, -52, 28, 4);
+        ctx.fillRect(-10, -56, 20, 5);
+        ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(10, -53); ctx.quadraticCurveTo(16, -48, 15, -42); ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function drawPlayer(x, y, animPhase, action, actionTimer) {
+    const bob = Math.sin(animPhase * 3) * 3;
+    const baseY = y + bob;
+    drawCloak(x, baseY + 15, 1.5, COLORS.playerCloak, animPhase);
+    if (action === 'parry' && actionTimer > 0) {
+        const t = actionTimer;
+        drawShield(x - 42 + Math.sin(t * 10) * 7, baseY + 30, 1.35);
+    } else {
+        drawShield(x - 42, baseY + 38, 1.2);
+    }
+    // Combo sword effect
+    drawComboSwordEffect(x + 33, baseY + 30, playerCombo);
+    if (combatAnimPhase === 'crossed' && questionActive) {
+        drawSword(x + 60, baseY + 8, 0.82, -Math.PI / 2 + 0.15, '#ddddff', '#4488ff');
+    } else if (action === 'parry' && actionTimer > 0) {
+        const swingAngle = -0.8 + Math.sin(actionTimer * 15) * 0.5;
+        drawSword(x + 33, baseY + 22, 0.9, swingAngle, '#ddddff', '#4488ff');
+    } else {
+        drawSword(x + 33, baseY + 30, 0.82, -0.3, '#ddddff', '#4488ff');
+    }
+    drawMask(x, baseY - 30, 1.5, 'normal', COLORS.playerAccent);
+    if (action === 'damage' && actionTimer > 0) {
+        ctx.globalAlpha = actionTimer * 2;
+        ctx.fillStyle = '#ff0000';
+        ctx.beginPath(); ctx.ellipse(x, baseY, 52, 90, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+    }
+}
+
+function drawStudent(x, y, config, animPhase, swingProgress) {
+    const bob = Math.sin(animPhase * 2.5) * 3;
+    const baseY = y + bob;
+    const col = config.color || COLORS.enemyDefault;
+    const acc = config.accent || COLORS.enemyAccent;
+    const sc = config.scale || 1.35;
+    drawCloak(x, baseY + 15, sc, col, animPhase);
+    if (combatAnimPhase === 'crossed' && questionActive) {
+        drawSword(x - 52, baseY + 8, 0.75, Math.PI / 2 - 0.15, '#ddbbaa', '#ff6622');
+    } else if (swingProgress > 0) {
+        const swingAngle = 0.5 - swingProgress * 2.0;
+        drawSword(x - 30, baseY + 15 - swingProgress * 22, 0.82, swingAngle, '#ddbbaa', '#ff6622');
+    } else {
+        drawSword(x - 30, baseY + 30, 0.75, 0.3, '#ddbbaa', '#ff6622');
+    }
+    drawMask(x, baseY - 27, sc * 0.95, 'angry', acc);
+    // Accessory
+    drawEnemyAccessory(x, baseY - 27, playerGrade, sc * 0.7);
+    ctx.fillStyle = COLORS.textDim;
+    ctx.font = '12px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(config.name || 'Student', x, baseY + 128);
+    // Enemy type indicator
+    if (config.enemyType === 'fast') {
+        ctx.fillStyle = '#44ccff'; ctx.font = '10px monospace';
+        ctx.fillText('FAST', x, baseY + 140);
+    } else if (config.enemyType === 'heavy') {
+        ctx.fillStyle = '#ff6644'; ctx.font = '10px monospace';
+        ctx.fillText('HEAVY', x, baseY + 140);
+    }
+}
+
+function drawTeacher(x, y, config, animPhase, swingProgress) {
+    const bob = Math.sin(animPhase * 2) * 4.5;
+    const baseY = y + bob;
+    const col = config.color || '#cc4444';
+    const acc = config.accent || '#ee6666';
+    // Boss enrage glow
+    if (bossEnraged && isBoss) {
+        ctx.save();
+        ctx.globalAlpha = 0.15 + Math.sin(gameTime * 6) * 0.1;
+        ctx.fillStyle = '#ff0000';
+        ctx.beginPath(); ctx.ellipse(x, baseY, 80, 120, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.restore();
+    }
+    drawCloak(x, baseY + 8, 2.1, col, animPhase);
+    if (combatAnimPhase === 'crossed' && questionActive) {
+        drawSword(x - 60, baseY, 0.975, Math.PI / 2 - 0.15, acc, '#ff4400');
+    } else if (swingProgress > 0) {
+        const swingAngle = 0.5 - swingProgress * 2.0;
+        drawSword(x - 45, baseY + 8 - swingProgress * 30, 1.05, swingAngle, acc, '#ff4400');
+    } else {
+        drawSword(x - 45, baseY + 22, 0.975, 0.3, acc, '#ff4400');
+    }
+    drawMask(x, baseY - 45, 2.025, 'angry', acc);
+    // Graduation cap
+    ctx.save(); ctx.translate(x, baseY - 108);
+    ctx.fillStyle = '#1a1a2e';
+    ctx.beginPath(); ctx.moveTo(-38, 0); ctx.lineTo(38, 0); ctx.lineTo(30, -8); ctx.lineTo(-30, -8); ctx.closePath(); ctx.fill();
+    ctx.fillRect(-33, -12, 66, 6);
+    ctx.strokeStyle = config.color || '#ffd700'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(30, -9); ctx.quadraticCurveTo(45, 0, 42, 15); ctx.stroke();
+    ctx.beginPath(); ctx.arc(42, 18, 4.5, 0, Math.PI * 2); ctx.fillStyle = config.color || '#ffd700'; ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = config.color; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(config.name, x, baseY + 165);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '11px monospace';
+    ctx.fillText(config.title, x, baseY + 181);
+}
+
+function drawSwordSwing(x, y, progress) {
+    if (progress <= 0) return;
+    const arcStart = -Math.PI * 0.3;
+    const arcEnd = Math.PI * 0.4;
+    const currentArc = arcStart + (arcEnd - arcStart) * progress;
+    ctx.save(); ctx.translate(x, y);
+    ctx.strokeStyle = `rgba(255, 200, 100, ${0.3 * progress})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, 50, arcStart, currentArc); ctx.stroke();
+    ctx.restore();
+}
+
+function drawParryClash(x, y, intensity) {
+    if (intensity <= 0) return;
+    ctx.save(); ctx.translate(x, y);
+    for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        const len = 15 + intensity * 30;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${intensity})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(angle) * 5, Math.sin(angle) * 5);
+        ctx.lineTo(Math.cos(angle) * len, Math.sin(angle) * len);
+        ctx.stroke();
+    }
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 20 * intensity);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${intensity})`);
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = grad; ctx.fillRect(-30, -30, 60, 60);
+    ctx.restore();
+}
+
+function drawCrossedSwordsSparks(x, y) {
+    const t = gameTime;
+    for (let i = 0; i < 6; i++) {
+        const angle = t * 8 + i * Math.PI / 3;
+        const dist = 5 + Math.sin(t * 12 + i) * 8;
+        const sx = x + Math.cos(angle) * dist;
+        const sy = y + Math.sin(angle) * dist;
+        const size = 1.5 + Math.random() * 2.5;
+        ctx.globalAlpha = 0.5 + Math.sin(t * 15 + i * 2) * 0.5;
+        ctx.fillStyle = i % 2 === 0 ? '#ffcc44' : '#ffffff';
+        ctx.beginPath(); ctx.arc(sx, sy, size, 0, Math.PI * 2); ctx.fill();
+    }
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, 15);
+    grad.addColorStop(0, 'rgba(255, 200, 100, 0.4)');
+    grad.addColorStop(1, 'rgba(255, 200, 100, 0)');
+    ctx.globalAlpha = 0.5 + Math.sin(t * 10) * 0.3;
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+}
+
+function drawGiantText(text, alpha, color, shake) {
+    if (!text || alpha <= 0) return;
+    ctx.save(); ctx.globalAlpha = alpha;
+    const sx = shake > 0 ? (Math.random() - 0.5) * shake * 2 : 0;
+    const sy = shake > 0 ? (Math.random() - 0.5) * shake * 2 : 0;
+    ctx.translate(W / 2 + sx, H * 0.35 + sy);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.font = 'bold 96px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(text, 3, 3);
+    ctx.strokeStyle = '#000000'; ctx.lineWidth = 6; ctx.strokeText(text, 0, 0);
+    ctx.fillStyle = color; ctx.fillText(text, 0, 0);
+    ctx.restore();
+}
+
+function drawSplatEffect(x, y, alpha) {
+    if (alpha <= 0) return;
+    ctx.save(); ctx.globalAlpha = alpha;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, 50);
+    grad.addColorStop(0, 'rgba(58, 37, 24, 0.8)');
+    grad.addColorStop(0.6, 'rgba(58, 37, 24, 0.4)');
+    grad.addColorStop(1, 'rgba(58, 37, 24, 0)');
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(x, y, 50, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 10; i++) {
+        const angle = (i / 10) * Math.PI * 2 + 0.3;
+        const dist = 25 + Math.sin(i * 7) * 20;
+        const dx = x + Math.cos(angle) * dist;
+        const dy = y + Math.sin(angle) * dist;
+        const size = 3 + Math.sin(i * 3) * 2;
+        ctx.fillStyle = '#3a2518';
+        ctx.beginPath(); ctx.ellipse(dx, dy, size, size * 0.6, angle, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+// ============================================================
+// SECTION 9: BACKGROUND & ENVIRONMENT (THEMED PER GRADE TIER)
+// ============================================================
+function getClassroomTheme(grade) {
+    if (grade <= 2) return { wallTop: '#2a1a3a', wallBot: '#1a1028', floorCol: '#2a2040', accent: '#ff9ecf', boardCol: '#1a4a2a', lockerCol: '#4a2060', chalk: 'rgba(255,200,255,0.15)', tileLine: 'rgba(100,60,140,0.2)' };
+    if (grade <= 5) return { wallTop: '#1a2a1a', wallBot: '#0a1a10', floorCol: '#1a2a1a', accent: '#4ecdc4', boardCol: '#0a3a1a', lockerCol: '#2a4a2a', chalk: 'rgba(200,255,200,0.15)', tileLine: 'rgba(60,100,60,0.2)' };
+    if (grade <= 8) return { wallTop: '#1a1a2e', wallBot: '#0a0a18', floorCol: '#151525', accent: '#6688cc', boardCol: '#0a1a30', lockerCol: '#1a1a3a', chalk: 'rgba(150,180,255,0.2)', tileLine: 'rgba(50,50,100,0.2)' };
+    return { wallTop: '#1a0a0a', wallBot: '#0a0508', floorCol: '#1a0a10', accent: '#cc4444', boardCol: '#2a0a0a', lockerCol: '#2a1020', chalk: 'rgba(255,150,150,0.2)', tileLine: 'rgba(100,40,40,0.2)' };
+}
+
+function drawBackground(grade) {
+    const theme = getClassroomTheme(grade);
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, theme.wallTop);
+    grad.addColorStop(1, theme.wallBot);
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = theme.floorCol;
+    ctx.fillRect(0, H * 0.75, W, H * 0.25);
+    ctx.strokeStyle = `rgba(60, 50, 80, 0.4)`; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, H * 0.75); ctx.lineTo(W, H * 0.75); ctx.stroke();
+    for (let i = 0; i < 10; i++) {
+        const tx = i * (W / 9);
+        ctx.strokeStyle = theme.tileLine;
+        ctx.beginPath(); ctx.moveTo(tx, H * 0.75); ctx.lineTo(tx + (Math.random() - 0.5) * 20, H); ctx.stroke();
+    }
+    for (let i = 0; i < 6; i++) {
+        const lx = 60 + i * 200; const ly = H * 0.3;
+        ctx.fillStyle = theme.lockerCol; ctx.fillRect(lx, ly, 40, H * 0.45);
+        ctx.strokeStyle = `rgba(50, 40, 70, 0.3)`; ctx.strokeRect(lx, ly, 40, H * 0.45);
+        ctx.fillStyle = `rgba(80, 70, 100, 0.4)`; ctx.fillRect(lx + 30, ly + 50, 5, 10);
+    }
+    ctx.fillStyle = theme.boardCol;
+    ctx.fillRect(W * 0.35, H * 0.1, W * 0.3, H * 0.25);
+    ctx.strokeStyle = `rgba(80, 60, 40, 0.4)`; ctx.lineWidth = 3;
+    ctx.strokeRect(W * 0.35, H * 0.1, W * 0.3, H * 0.25);
+    ctx.strokeStyle = theme.chalk; ctx.lineWidth = 1;
+    for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(W * 0.38 + Math.random() * W * 0.24, H * 0.14 + Math.random() * H * 0.18);
+        ctx.lineTo(W * 0.38 + Math.random() * W * 0.24, H * 0.14 + Math.random() * H * 0.18);
+        ctx.stroke();
+    }
+    // Grade tier decorations
+    if (grade <= 2) {
+        // Colorful stars
+        for (let i = 0; i < 8; i++) {
+            ctx.fillStyle = `hsla(${i * 45}, 70%, 60%, 0.15)`;
+            ctx.beginPath(); ctx.arc(100 + i * 140, H * 0.08, 8 + Math.sin(gameTime + i) * 3, 0, Math.PI * 2); ctx.fill();
+        }
+    } else if (grade <= 5) {
+        // Science posters
+        for (let i = 0; i < 3; i++) {
+            const px = 80 + i * 420;
+            ctx.fillStyle = 'rgba(40,60,40,0.3)'; ctx.fillRect(px, H * 0.12, 60, 45);
+            ctx.strokeStyle = 'rgba(80,120,80,0.2)'; ctx.strokeRect(px, H * 0.12, 60, 45);
+        }
+    } else if (grade <= 8) {
+        // Formulas floating
+        ctx.fillStyle = 'rgba(100,120,180,0.08)'; ctx.font = '14px monospace'; ctx.textAlign = 'left';
+        const formulas = ['E=mc²','F=ma','a²+b²=c²','π≈3.14','∑','∫dx'];
+        formulas.forEach((f, i) => ctx.fillText(f, 50 + i * 200, H * 0.15 + Math.sin(gameTime * 0.5 + i) * 10));
+    } else {
+        // Gothic arches
+        ctx.strokeStyle = 'rgba(100,30,30,0.15)'; ctx.lineWidth = 2;
+        for (let i = 0; i < 4; i++) {
+            const ax = 160 + i * 280;
+            ctx.beginPath(); ctx.moveTo(ax - 40, H * 0.4); ctx.quadraticCurveTo(ax, H * 0.05, ax + 40, H * 0.4); ctx.stroke();
+        }
+    }
+    for (const p of ambientParticles) {
+        ctx.globalAlpha = p.alpha; ctx.fillStyle = '#8888aa';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const vg = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+}
+
+// ============================================================
+// SECTION 10: INPUT HANDLING
+// ============================================================
+document.addEventListener('keydown', function(e) {
+    ensureAudio();
+    // Mute toggle works everywhere
+    if (e.key === 'm' || e.key === 'M') {
+        if (gameState === STATES.combat || gameState === STATES.bossFight) {
+            if (questionActive && !spellingShowPhase) return; // Don't toggle during typing
+        }
+        // Cycle volume: 1.0 → 0.75 → 0.5 → 0.25 → 0 → 1.0
+        const levels = [1.0, 0.75, 0.5, 0.25, 0];
+        let idx = levels.indexOf(masterVolume);
+        masterVolume = levels[(idx + 1) % levels.length];
+        if (masterVolume === 0) stopMusic();
+        else if (gameState === STATES.combat || gameState === STATES.bossFight) {
+            if (!musicInterval) startMusic(playerGrade, isBoss);
+        }
+        return;
+    }
+    // Pause toggle
+    if (e.key === 'Escape' && (gameState === STATES.combat || gameState === STATES.bossFight)) {
+        paused = !paused;
+        if (paused) stopMusic();
+        else startMusic(playerGrade, isBoss);
+        return;
+    }
+    if (paused) {
+        if (e.key === 'Enter') { paused = false; startMusic(playerGrade, isBoss); }
+        return;
+    }
+    switch (gameState) {
+        case STATES.menu: handleMenuInput(e); break;
+        case STATES.gradeSelect: handleGradeSelectInput(e); break;
+        case STATES.subjectSelect: handleSubjectSelectInput(e); break;
+        case STATES.combat: case STATES.bossFight: handleCombatInput(e); break;
+        case STATES.celebration:
+            if (e.key === 'Enter' && celebrationTimer > 1) {
+                if (playerGrade >= 12) { gameState = STATES.victory; spawnConfetti(80); }
+                else { showUpgradeSelect(); }
+            }
+            break;
+        case STATES.upgradeSelect: handleUpgradeSelectInput(e); break;
+        case STATES.death: handleDeathInput(e); break;
+        case STATES.studyHall: handleStudyHallInput(e); break;
+        case STATES.victory:
+            if (e.key === 'Enter') { gameState = STATES.menu; menuSelection = 0; stopMusic(); }
+            break;
+        case STATES.bossIntro: break;
+    }
+});
+
+function handleMenuInput(e) {
+    if (e.key === 'ArrowUp' || e.key === 'w') { menuSelection = (menuSelection - 1 + menuOptions.length) % menuOptions.length; playMenuMove(); }
+    else if (e.key === 'ArrowDown' || e.key === 's') { menuSelection = (menuSelection + 1) % menuOptions.length; playMenuMove(); }
+    else if (e.key === 'Enter') {
+        playMenuSelect();
+        const choice = menuOptions[menuSelection];
+        if (choice === 'New Game') {
+            runUpgrades = {}; saveData.runUpgrades = {}; saveProgress();
+            playerGrade = 0;
+            gameState = STATES.subjectSelect; subjectSelectCursor = 0;
+        } else if (choice === 'Continue') {
+            playerGrade = saveData.highestGrade;
+            gameState = STATES.gradeSelect; gradeSelectCursor = playerGrade;
+        }
+    }
+}
+
+function handleGradeSelectInput(e) {
+    if (e.key === 'ArrowLeft' || e.key === 'a') { gradeSelectCursor = Math.max(0, gradeSelectCursor - 1); playMenuMove(); }
+    else if (e.key === 'ArrowRight' || e.key === 'd') { gradeSelectCursor = Math.min(saveData.highestGrade, gradeSelectCursor + 1); playMenuMove(); }
+    else if (e.key === 'ArrowUp') { gradeSelectCursor = Math.max(0, gradeSelectCursor - 4); playMenuMove(); }
+    else if (e.key === 'ArrowDown') { gradeSelectCursor = Math.min(saveData.highestGrade, gradeSelectCursor + 4); playMenuMove(); }
+    else if (e.key === 'Enter') { playMenuSelect(); playerGrade = gradeSelectCursor; gameState = STATES.subjectSelect; subjectSelectCursor = 0; }
+    else if (e.key === 'Escape') { gameState = STATES.menu; }
+}
+
+function handleSubjectSelectInput(e) {
+    if (e.key === 'ArrowUp' || e.key === 'w') { subjectSelectCursor = (subjectSelectCursor - 1 + SUBJECT_OPTIONS.length) % SUBJECT_OPTIONS.length; playMenuMove(); }
+    else if (e.key === 'ArrowDown' || e.key === 's') { subjectSelectCursor = (subjectSelectCursor + 1) % SUBJECT_OPTIONS.length; playMenuMove(); }
+    else if (e.key === 'Enter') { playMenuSelect(); gameMode = SUBJECT_OPTIONS[subjectSelectCursor].id; startCombat(); }
+    else if (e.key === 'Escape') { gameState = STATES.menu; }
+}
+
+function handleCombatInput(e) {
+    if (showingCorrectAnswer) return;
+    if (combatAnimPhase === 'parry' || combatAnimPhase === 'damage' || combatAnimPhase === 'bossHit' || combatAnimPhase === 'bossDefeat') return;
+    if (!questionActive) return;
+    if (spellingShowPhase) return;
+    if (e.key === 'Tab' && currentQuestion && currentQuestion.type === 'spelling') {
+        e.preventDefault();
+        hintRevealed = true;
+        playerCombo = 0;
+        return;
+    }
+    if (e.key === 'Enter') { submitAnswer(); }
+    else if (e.key === 'Backspace') { typedAnswer = typedAnswer.slice(0, -1); playTypingClick(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (e.key !== 'm' && e.key !== 'M' && typedAnswer.length < 30) {
+            typedAnswer += e.key; playTypingClick();
+        }
+    }
+}
+
+function handleUpgradeSelectInput(e) {
+    if (upgradeChoices.length === 0) {
+        if (e.key === 'Enter') { playerGrade++; if (playerGrade > saveData.highestGrade) { saveData.highestGrade = playerGrade; saveProgress(); } startCombat(); }
+        return;
+    }
+    if (e.key === 'ArrowUp' || e.key === 'w') { upgradeSelectCursor = (upgradeSelectCursor - 1 + upgradeChoices.length) % upgradeChoices.length; playMenuMove(); }
+    else if (e.key === 'ArrowDown' || e.key === 's') { upgradeSelectCursor = (upgradeSelectCursor + 1) % upgradeChoices.length; playMenuMove(); }
+    else if (e.key === 'Enter') { applyUpgrade(upgradeChoices[upgradeSelectCursor]); }
+}
+
+function handleDeathInput(e) {
+    if (deathTimer < 1.5) return;
+    if (e.key === 'ArrowUp' || e.key === 'w') { deathMenuSelection = (deathMenuSelection - 1 + deathMenuOptions.length) % deathMenuOptions.length; playMenuMove(); }
+    else if (e.key === 'ArrowDown' || e.key === 's') { deathMenuSelection = (deathMenuSelection + 1) % deathMenuOptions.length; playMenuMove(); }
+    else if (e.key === 'Enter') {
+        playMenuSelect();
+        const choice = deathMenuOptions[deathMenuSelection];
+        if (choice === 'Retry') { startCombat(); }
+        else if (choice === 'Study Hall') { gameState = STATES.studyHall; studyHallPage = 0; }
+        else if (choice === 'Skip to Boss') { startCombat(true); }
+    }
+}
+
+function handleStudyHallInput(e) {
+    if (e.key === 'ArrowLeft') { studyHallPage = Math.max(0, studyHallPage - 1); playMenuMove(); }
+    else if (e.key === 'ArrowRight') { studyHallPage = Math.min(Math.max(0, Math.ceil(missedQuestions.length / 5) - 1), studyHallPage + 1); playMenuMove(); }
+    else if (e.key === 'Escape' || e.key === 'Enter') { gameState = STATES.death; }
+}
+
+// ============================================================
+// SECTION 11: COMBAT LOGIC
+// ============================================================
+function startCombat(skipToBoss) {
+    playerMaxHP = calculatePlayerMaxHP();
+    playerHP = playerMaxHP;
+    playerCombo = getUpgradeCount('comboMaster') > 0 ? 2 : 0;
+    playerBestCombo = 0;
+    enemiesDefeated = 0;
+    enemiesPerGrade = getEnemyCount(playerGrade);
+    isBoss = false;
+    bossEnraged = false;
+    hasStreakShield = false;
+    shieldJustBroke = false;
+    secondWindAvailable = getUpgradeCount('secondWind') > 0;
+    secondWindUsed = false;
+    auraUsedThisEnemy = false;
+    lastAnswerWasCritical = false;
+    gradeCorrect = 0;
+    gradeTotal = 0;
+    gradeDamageTaken = 0;
+    missedQuestions = [];
+    playerAnim = { phase: 0, action: 'idle', actionTimer: 0 };
+    enemyAnim = { phase: 0, action: 'idle', actionTimer: 0, swingProgress: 0 };
+    particles = []; floatingTexts = []; flashAlpha = 0; deathPieces = [];
+    combatAnimPhase = 'idle'; combatAnimTimer = 0;
+    enemyKnockbackX = 0; enemyKnockbackRot = 0; playerStaggerX = 0;
+    giantText = ''; giantTextAlpha = 0; giantTextShake = 0;
+    bossStaggerX = 0; bossFlipY = 0; bossFlipRot = 0; splatAlpha = 0;
+    playerJumpY = 0; playerSpinRot = 0;
+    askedQuestions = new Set();
+    lastTickTime = 0;
+    initAmbientParticles();
+    gameState = STATES.combat;
+    startMusic(playerGrade, false);
+    if (skipToBoss) {
+        enemiesDefeated = enemiesPerGrade;
+        startBossIntro();
+    } else {
+        spawnNextEnemy();
+    }
+}
+
+function spawnNextEnemy() {
+    if (enemiesDefeated >= enemiesPerGrade) { startBossIntro(); return; }
+    const grade = GRADES[playerGrade];
+    const mercy = getMercyBonuses(playerGrade);
+    // Determine enemy type
+    const roll = Math.random();
+    if (roll < 0.15 && playerGrade >= 6) { enemyType = 'heavy'; }
+    else if (roll < 0.40 && playerGrade >= 4) { enemyType = 'fast'; }
+    else { enemyType = 'normal'; }
+    let hp = grade.enemyHP;
+    // Intimidation upgrade
+    hp = Math.max(1, hp - getUpgradeCount('intimidation'));
+    // Mercy: enemy HP reduction
+    hp = Math.max(1, hp - mercy.enemyHPReduction);
+    enemyHP = hp;
+    enemyMaxHP = hp;
+    enemyName = randChoice(STUDENT_NAMES);
+    const hue = Math.random() * 360;
+    const sc = enemyType === 'fast' ? 1.1 : enemyType === 'heavy' ? 1.6 : 1.35;
+    enemyConfig = { name: enemyName, color: `hsl(${hue}, 30%, 35%)`, accent: `hsl(${hue}, 40%, 60%)`, scale: sc, enemyType: enemyType };
+    if (enemyType === 'heavy') { enemyHP = Math.max(1, hp + 1); enemyMaxHP = enemyHP; }
+    enemyAnim = { phase: 0, action: 'idle', actionTimer: 0, swingProgress: 0 };
+    auraUsedThisEnemy = false;
+    // Health potion every 5th enemy
+    if (enemiesDefeated > 0 && enemiesDefeated % 5 === 0 && playerHP < playerMaxHP) {
+        playerHP = Math.min(playerMaxHP, playerHP + 1);
+        spawnHealEffect(W * 0.42, H * 0.48);
+        spawnFloatingText(W * 0.42, H * 0.38, '+1 HP', COLORS.heal, 28);
+        playHeal();
+    }
+    generateNextQuestion();
+}
+
+function generateNextQuestion() {
+    const qGrade = isBoss ? playerGrade : getQuestionGrade(playerGrade, enemiesDefeated, enemiesPerGrade);
+    let question = generateQuestion(qGrade, gameMode);
+    let hash = getQuestionHash(question);
+    let attempts = 0;
+    while (askedQuestions.has(hash) && attempts < 50) {
+        question = generateQuestion(qGrade, gameMode);
+        hash = getQuestionHash(question);
+        attempts++;
+    }
+    // Adaptive bias: after 3+ failures, 60% chance to prefer mastered questions
+    const gradeAttempts = (saveData.gradeAttempts && saveData.gradeAttempts[playerGrade]) || 0;
+    if (gradeAttempts >= 3 && Math.random() < 0.6) {
+        const m = saveData.mastery[hash];
+        if (!m || m.correct === 0) {
+            for (let retry = 0; retry < 10; retry++) {
+                const altQ = generateQuestion(qGrade, gameMode);
+                const altHash = getQuestionHash(altQ);
+                if (!askedQuestions.has(altHash)) {
+                    const altM = saveData.mastery[altHash];
+                    if (altM && altM.correct > 0) {
+                        question = altQ; hash = altHash; break;
+                    }
+                }
+            }
+        }
+    }
+    askedQuestions.add(hash);
+    currentQuestion = question;
+    typedAnswer = '';
+    hintRevealed = false;
+    hintTimer = 0;
+    showingCorrectAnswer = false;
+    // Calculate timer
+    const grade = GRADES[playerGrade];
+    // Spelling timer override for young grades
+    let noTimer = false;
+    if (currentQuestion.type === 'spelling' && playerGrade <= 1) {
+        noTimer = true;
+    }
+    let baseTime;
+    if (noTimer) {
+        baseTime = 0;
+    } else if (currentQuestion.type === 'spelling' && playerGrade === 2) {
+        baseTime = 30;
+    } else {
+        baseTime = isBoss ? grade.timerBoss : grade.timerBase;
+    }
+    if (!noTimer) {
+        // Scholar's Focus upgrade
+        baseTime += getUpgradeCount('scholarFocus') * 2;
+        // Mercy timer bonus
+        baseTime += getMercyBonuses(playerGrade).bonusTimer;
+        // Mastery bonus
+        const masteryBonus = isMastered(hash) ? (getUpgradeCount('masteryBoost') > 0 ? 5 : MASTERY_BONUS_TIME) : 0;
+        baseTime += masteryBonus;
+        // Challenge mode penalty (scaled by grade)
+        if (gameMode === 'challenge') {
+            if (playerGrade >= 10) baseTime -= 2;
+            else if (playerGrade >= 8) baseTime -= 1;
+            // grades < 8: no penalty
+        }
+        // Fast enemy penalty
+        if (enemyType === 'fast' && !isBoss) baseTime *= 0.85;
+        // Boss enrage
+        if (bossEnraged && isBoss) baseTime -= 1.5;
+        baseTime = Math.max(4, baseTime);
+    }
+    questionTimerMax = baseTime;
+    questionTimer = questionTimerMax;
+    questionActive = true;
+    lastTickTime = 0;
+    // Knowledge aura: auto-parry first question per enemy
+    if (getUpgradeCount('knowledgeAura') > 0 && !auraUsedThisEnemy && !isBoss) {
+        auraUsedThisEnemy = true;
+        playKnowledgeAura();
+        spawnFloatingText(W / 2, H * 0.25, 'KNOWLEDGE AURA!', '#88ffaa', 22);
+        typedAnswer = currentQuestion.answer;
+        setTimeout(() => { if (questionActive) submitAnswer(); }, 500);
+        return;
+    }
+    if (currentQuestion.type === 'spelling') {
+        spellingShowPhase = true;
+        let showTime = currentQuestion.showTimer || 2.5;
+        if (getUpgradeCount('quickQuill') > 0) showTime += 1;
+        spellingShowTimer = showTime;
+    } else {
+        spellingShowPhase = false;
+    }
+    enemyAnim.swingProgress = 0;
+    combatAnimPhase = 'crossed';
+    enemyKnockbackX = 0; enemyKnockbackRot = 0; playerStaggerX = 0;
+    bossStaggerX = 0; bossFlipY = 0; bossFlipRot = 0; splatAlpha = 0;
+    playerJumpY = 0; playerSpinRot = 0;
+}
+
+function submitAnswer() {
+    if (!questionActive) return;
+    const normalized = normalizeAnswer(typedAnswer);
+    const correct = normalizeAnswer(currentQuestion.answer);
+    const hash = getQuestionHash(currentQuestion);
+    if (normalized === correct) {
+        // PARRY!
+        recordAnswer(hash, true, currentQuestion.type);
+        gradeCorrect++; gradeTotal++;
+        // Check critical hit (answered in first 25% of timer; no crits on untimed questions)
+        const timeUsed = questionTimerMax - questionTimer;
+        const isCritical = questionTimerMax > 0 && timeUsed < questionTimerMax * 0.25;
+        let damage = 1 + getUpgradeCount('parryEcho');
+        if (isCritical) { damage *= 2; lastAnswerWasCritical = true; } else { lastAnswerWasCritical = false; }
+        playerCombo++;
+        if (playerCombo > playerBestCombo) playerBestCombo = playerCombo;
+        if (playerCombo > saveData.bestCombo) { saveData.bestCombo = playerCombo; saveProgress(); }
+        // Streak shield at 5 combo
+        if (playerCombo >= 5 && !hasStreakShield) { hasStreakShield = true; spawnFloatingText(W * 0.42, H * 0.3, 'SHIELD!', '#44ffff', 24); }
+        playHeavySwordClash();
+        playCorrectAnswer();
+        playComboSound(playerCombo);
+        if (isCritical) { playCriticalHit(); spawnCriticalEffect(W / 2, H * 0.4); spawnFloatingText(W / 2, H * 0.2, 'CRITICAL!', COLORS.critical, 32); }
+        else { spawnParryEffect(W / 2, H * 0.4, currentQuestion.type); }
+        if (playerCombo > 1) spawnFloatingText(W / 2, H * 0.25, `${playerCombo}x COMBO!`, '#ffaa00', 24);
+        playerAnim.action = 'parry'; playerAnim.actionTimer = 0.5;
+        enemyHP -= damage;
+        questionActive = false;
+        if (isBoss && enemyHP > 0) { combatAnimPhase = 'bossHit'; }
+        else if (isBoss && enemyHP <= 0) { combatAnimPhase = 'bossDefeat'; }
+        else { combatAnimPhase = 'parry'; }
+        combatAnimTimer = 0;
+        giantText = isCritical ? 'CRITICAL!' : 'PARRY!';
+        giantTextColor = isCritical ? COLORS.critical : '#ffffff';
+        giantTextAlpha = 1; giantTextShake = 12;
+        triggerFlash(isCritical ? COLORS.critical : '#ffffff', 0.4);
+        triggerShake(isCritical ? 12 : 8, 0.3);
+        if (enemyHP <= 0 && !isBoss) spawnFloatingText(W * 0.58, H * 0.35, 'DEFEATED!', '#ff8800', 28);
+    } else {
+        handleWrongAnswer();
+    }
+}
+
+function handleWrongAnswer() {
+    const hash = getQuestionHash(currentQuestion);
+    recordAnswer(hash, false, currentQuestion.type);
+    gradeTotal++;
+    // Streak shield absorb
+    if (hasStreakShield) {
+        hasStreakShield = false;
+        shieldJustBroke = true;
+        playShieldBreak();
+        spawnShieldBreakEffect(W * 0.42, H * 0.38);
+        spawnFloatingText(W * 0.42, H * 0.33, 'SHIELD BROKE!', '#44ffff', 22);
+        playerCombo = 0;
+        showingCorrectAnswer = true;
+        correctAnswerText = currentQuestion.answer;
+        correctAnswerTimer = 2.0;
+        questionActive = false;
+        combatAnimPhase = 'damage'; combatAnimTimer = 0;
+        giantText = 'BLOCKED!'; giantTextColor = '#44ffff'; giantTextAlpha = 1; giantTextShake = 8;
+        triggerShake(6, 0.2);
+        // Track missed question
+        missedQuestions.push({ q: currentQuestion.question, a: currentQuestion.answer, type: currentQuestion.type });
+        return;
+    }
+    playerCombo = getUpgradeCount('comboMaster') > 0 ? 2 : 0;
+    playWrongAnswer(); playDamage();
+    const dmg = enemyType === 'heavy' ? 2 : 1;
+    playerHP -= dmg;
+    gradeDamageTaken += dmg;
+    spawnDamageEffect(W * 0.42, H * 0.48);
+    spawnFloatingText(W * 0.42, H * 0.43, `-${dmg} HP`, '#ff4444', 24);
+    playerAnim.action = 'damage'; playerAnim.actionTimer = 0.5;
+    showingCorrectAnswer = true;
+    correctAnswerText = currentQuestion.answer;
+    correctAnswerTimer = 2.0;
+    questionActive = false;
+    combatAnimPhase = 'damage'; combatAnimTimer = 0;
+    giantText = 'DAMAGE!'; giantTextColor = '#ff4444'; giantTextAlpha = 1; giantTextShake = 15;
+    triggerFlash('#ff0000', 0.3); triggerShake(12, 0.4);
+    missedQuestions.push({ q: currentQuestion.question, a: currentQuestion.answer, type: currentQuestion.type });
+}
+
+function handleTimeout() {
+    if (!questionActive) return;
+    handleWrongAnswer();
+}
+
+// ============================================================
+// SECTION 12: BOSS SYSTEM
+// ============================================================
+function startBossIntro() {
+    gameState = STATES.bossIntro;
+    bossIntroPhase = 0; bossIntroTimer = 0;
+    playBossEntrance();
+    isBoss = true; bossEnraged = false;
+}
+
+function startBossFight() {
+    gameState = STATES.bossFight;
+    const grade = GRADES[playerGrade];
+    const teacher = TEACHERS[playerGrade];
+    let hp = grade.bossHP;
+    hp = Math.max(1, hp - getMercyBonuses(playerGrade).bossHPReduction);
+    enemyHP = hp; enemyMaxHP = hp;
+    enemyName = teacher.name;
+    enemyConfig = { name: teacher.name, title: teacher.title, color: teacher.color, accent: teacher.accent };
+    enemyAnim = { phase: 0, action: 'idle', actionTimer: 0, swingProgress: 0 };
+    enemyType = 'normal';
+    startMusic(playerGrade, true);
+    generateNextQuestion();
+}
+
+function handleBossDefeated() {
+    gameState = STATES.celebration;
+    celebrationTimer = 0;
+    gradeRank = calculateRank(gradeCorrect, gradeTotal, gradeDamageTaken);
+    playCelebration(); spawnConfetti(100);
+    stopMusic();
+    if (playerGrade + 1 > saveData.highestGrade) {
+        saveData.highestGrade = playerGrade + 1;
+    }
+    // Store best rank per grade
+    const rankOrder = { S: 4, A: 3, B: 2, C: 1 };
+    if (!saveData.bestRanks) saveData.bestRanks = {};
+    if (!saveData.bestRanks[playerGrade] || rankOrder[gradeRank] > rankOrder[saveData.bestRanks[playerGrade]]) {
+        saveData.bestRanks[playerGrade] = gradeRank;
+    }
+    saveData.lastGradeScore = { grade: playerGrade, correct: gradeCorrect, total: gradeTotal, damage: gradeDamageTaken, rank: gradeRank };
+    saveProgress();
+}
+
+// ============================================================
+// SECTION 13: DEATH & PROGRESSION
+// ============================================================
+function handleDeath() {
+    // Second wind check
+    if (secondWindAvailable && !secondWindUsed) {
+        secondWindUsed = true; secondWindAvailable = false;
+        playerHP = 1;
+        playSecondWind();
+        spawnFloatingText(W * 0.42, H * 0.35, 'SECOND WIND!', '#ffaa00', 32);
+        spawnHealEffect(W * 0.42, H * 0.48);
+        triggerFlash('#ffaa00', 0.4);
+        // Resume combat - don't go to death
+        combatAnimPhase = 'idle'; giantTextAlpha = 0; giantText = '';
+        playerStaggerX = 0; showingCorrectAnswer = false;
+        generateNextQuestion();
+        return;
+    }
+    gameState = STATES.death;
+    deathTimer = 0; maskCrackPhase = 0;
+    spawnDeathPieces(W / 2, H * 0.35);
+    if (!saveData.gradeAttempts[playerGrade]) saveData.gradeAttempts[playerGrade] = 0;
+    saveData.gradeAttempts[playerGrade]++;
+    lastGradeCorrect = gradeCorrect; lastGradeTotal = gradeTotal;
+    saveProgress();
+    playDamage(); triggerShake(15, 0.5);
+    stopMusic(); stopHeartbeat();
+    // Build death menu options
+    deathMenuOptions = ['Retry'];
+    if (missedQuestions.length > 0) deathMenuOptions.push('Study Hall');
+    if (getMercyBonuses(playerGrade).canSkipToBoss) deathMenuOptions.push('Skip to Boss');
+    deathMenuSelection = 0;
+}
+
+// ============================================================
+// SECTION 14: UPGRADE SYSTEM
+// ============================================================
+function showUpgradeSelect() {
+    gameState = STATES.upgradeSelect;
+    upgradeSelectCursor = 0;
+    // Pick 3 random upgrades that aren't maxed
+    const available = UPGRADE_DEFS.filter(u => {
+        const count = getUpgradeCount(u.id);
+        return count < u.max;
+    });
+    // Shuffle and pick 3
+    const shuffled = available.sort(() => Math.random() - 0.5);
+    upgradeChoices = shuffled.slice(0, Math.min(3, shuffled.length));
+}
+
+function applyUpgrade(upgrade) {
+    if (!upgrade) return;
+    if (!runUpgrades[upgrade.id]) runUpgrades[upgrade.id] = 0;
+    runUpgrades[upgrade.id]++;
+    saveData.runUpgrades = runUpgrades;
+    saveProgress();
+    playMenuSelect();
+    // Advance to next grade
+    playerGrade++;
+    if (playerGrade > saveData.highestGrade) { saveData.highestGrade = playerGrade; saveProgress(); }
+    startCombat();
+}
+
+// ============================================================
+// SECTION 15: UPDATE LOOP
+// ============================================================
+function update(dt) {
+    if (paused) return;
+    gameTime += dt;
+    // Update ambient particles
+    for (const p of ambientParticles) {
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        if (p.y < -10) { p.y = H + 10; p.x = Math.random() * W; }
+        if (p.x < -10) p.x = W + 10;
+        if (p.x > W + 10) p.x = -10;
+    }
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 200 * dt; p.life -= dt;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+    // Update floating texts
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i]; ft.y += ft.vy * dt; ft.life -= dt;
+        if (ft.life <= 0) floatingTexts.splice(i, 1);
+    }
+    // Update death pieces
+    for (const dp of deathPieces) {
+        dp.x += dp.vx * dt; dp.y += dp.vy * dt; dp.vy += 300 * dt; dp.rot += dp.rotSpd * dt;
+    }
+    // Shake & flash
+    if (shakeTimer > 0) shakeTimer -= dt; else shakeAmount = 0;
+    if (flashAlpha > 0) flashAlpha = Math.max(0, flashAlpha - dt * 2);
+    // Animation phases
+    playerAnim.phase += dt; enemyAnim.phase += dt;
+    if (playerAnim.actionTimer > 0) playerAnim.actionTimer -= dt; else playerAnim.action = 'idle';
+    if (enemyAnim.actionTimer > 0) enemyAnim.actionTimer -= dt;
+    // Heartbeat at 1 HP
+    if ((gameState === STATES.combat || gameState === STATES.bossFight) && playerHP === 1 && !heartbeatInterval) startHeartbeat();
+    else if (playerHP !== 1 && heartbeatInterval) stopHeartbeat();
+    // State updates
+    switch (gameState) {
+        case STATES.combat: case STATES.bossFight: updateCombat(dt); break;
+        case STATES.bossIntro: updateBossIntro(dt); break;
+        case STATES.celebration: updateCelebration(dt); break;
+        case STATES.death: deathTimer += dt; maskCrackPhase = Math.min(1, deathTimer / 1.5); break;
+        case STATES.victory:
+            if (confetti.length < 50 && Math.random() < 0.05) spawnConfetti(3);
+            updateCelebration(dt);
+            break;
+    }
+}
+
+function updateCombat(dt) {
+    if (spellingShowPhase && spellingShowTimer > 0) {
+        spellingShowTimer -= dt;
+        if (spellingShowTimer <= 0) spellingShowPhase = false;
+        return;
+    }
+    // PARRY animation
+    if (combatAnimPhase === 'parry') {
+        combatAnimTimer += dt;
+        if (combatAnimTimer < 0.3) {
+            giantTextAlpha = 1; giantTextShake = 12 * (1 - combatAnimTimer / 0.3);
+        } else if (combatAnimTimer < 0.8) {
+            const t = (combatAnimTimer - 0.3) / 0.5;
+            enemyKnockbackX = t * (W * 0.8); enemyKnockbackRot = t * Math.PI * 2;
+            giantTextAlpha = 1; giantTextShake = 0;
+            if (Math.random() < 0.4) spawnParticles(W * 0.58 + enemyKnockbackX, H * 0.48, 2, '#ffaa44', 80, 0.3);
+            if (enemyHP <= 0) playerJumpY = -40 * Math.sin(Math.PI * t);
+        } else if (combatAnimTimer < 1.2) {
+            const t = (combatAnimTimer - 0.8) / 0.4;
+            giantTextAlpha = 1 - t; enemyKnockbackX = W * 0.8;
+            if (enemyHP <= 0) playerJumpY = -40 * Math.max(0, 1 - t * 2.5);
+        } else {
+            combatAnimPhase = 'idle'; giantTextAlpha = 0; giantText = '';
+            enemyKnockbackX = 0; enemyKnockbackRot = 0; playerJumpY = 0;
+            if (enemyHP <= 0) { if (isBoss) handleBossDefeated(); else { enemiesDefeated++; spawnNextEnemy(); } }
+            else generateNextQuestion();
+        }
+        return;
+    }
+    // BOSS HIT animation
+    if (combatAnimPhase === 'bossHit') {
+        combatAnimTimer += dt;
+        if (combatAnimTimer < 0.3) { giantTextAlpha = 1; giantTextShake = 12 * (1 - combatAnimTimer / 0.3); }
+        else if (combatAnimTimer < 0.7) {
+            const t = (combatAnimTimer - 0.3) / 0.4;
+            bossStaggerX = 35 * t; giantTextAlpha = 1; giantTextShake = 0;
+            if (combatAnimTimer < 0.4) triggerFlash('#ff0000', 0.15);
+        } else if (combatAnimTimer < 1.0) {
+            const t = (combatAnimTimer - 0.7) / 0.3;
+            bossStaggerX = 35 * (1 - t);
+            giantTextAlpha = Math.max(0, 1 - (combatAnimTimer - 0.7) / 0.3);
+        } else {
+            combatAnimPhase = 'idle'; giantTextAlpha = 0; giantText = ''; bossStaggerX = 0;
+            // Check enrage
+            if (enemyHP > 0 && enemyHP <= enemyMaxHP * 0.5 && !bossEnraged) {
+                bossEnraged = true;
+                spawnFloatingText(W * 0.58, H * 0.3, 'ENRAGED!', '#ff0000', 28);
+                triggerShake(8, 0.3);
+            }
+            generateNextQuestion();
+        }
+        return;
+    }
+    // BOSS DEFEAT animation
+    if (combatAnimPhase === 'bossDefeat') {
+        const bossGroundY = 120;
+        combatAnimTimer += dt;
+        if (combatAnimTimer < 0.3) { giantTextAlpha = 1; giantTextShake = 15 * (1 - combatAnimTimer / 0.3); }
+        else if (combatAnimTimer < 0.6) {
+            const t = (combatAnimTimer - 0.3) / 0.3;
+            bossFlipY = -30 * t; bossFlipRot = 0; giantTextAlpha = Math.max(0, 1 - t);
+        } else if (combatAnimTimer < 2.0) {
+            const t = (combatAnimTimer - 0.6) / 1.4;
+            bossFlipY = -30 + (bossGroundY + 30) * t + (-300) * 4 * t * (1 - t);
+            bossFlipRot = t * Math.PI * 6.5; giantTextAlpha = 0;
+            if (Math.random() < 0.5) spawnParticles(W * 0.58, (isBoss ? H * 0.44 : H * 0.48) + bossFlipY, 1, '#ffaa44', 60, 0.3);
+        } else if (combatAnimTimer < 2.2) {
+            bossFlipY = bossGroundY; bossFlipRot = Math.PI / 2; splatAlpha = 1;
+            if (combatAnimTimer >= 2.0 && combatAnimTimer < 2.05) {
+                triggerShake(20, 0.5); playSplatSound();
+                const ey = (isBoss ? H * 0.44 : H * 0.48) + bossGroundY;
+                spawnParticles(W * 0.58, ey + 20, 25, '#3a2518', 200, 0.8);
+                spawnParticles(W * 0.58, ey + 20, 15, '#5a3a20', 150, 0.6);
+                giantText = 'SPLAT!'; giantTextColor = '#8B4513'; giantTextAlpha = 1; giantTextShake = 20;
+            }
+            const t = (combatAnimTimer - 2.0) / 0.2;
+            playerJumpY = -30 * Math.sin(Math.PI * t);
+        } else if (combatAnimTimer < 3.5) {
+            const t = (combatAnimTimer - 2.2) / 1.3;
+            splatAlpha = Math.max(0, 1 - t); bossFlipY = bossGroundY; bossFlipRot = Math.PI / 2;
+            giantTextShake = 0;
+            if (combatAnimTimer >= 2.2 && combatAnimTimer < 2.25) {
+                giantText = 'DEFEATED!'; giantTextColor = '#ff8800'; giantTextAlpha = 1;
+                spawnFloatingText(W * 0.58, H * 0.3, 'DEFEATED!', '#ff8800', 32);
+            }
+            giantTextAlpha = Math.max(0, 1 - t);
+            playerSpinRot = t * Math.PI * 4; playerJumpY = -35 * Math.abs(Math.sin(t * Math.PI * 3));
+            if (Math.random() < 0.3) spawnParticles(W * 0.42, H * 0.48 + playerJumpY, 2, '#ffd700', 80, 0.4);
+        } else {
+            combatAnimPhase = 'idle'; giantTextAlpha = 0; giantText = '';
+            bossFlipY = 0; bossFlipRot = 0; splatAlpha = 0; playerJumpY = 0; playerSpinRot = 0;
+            handleBossDefeated();
+        }
+        return;
+    }
+    // DAMAGE animation
+    if (combatAnimPhase === 'damage') {
+        combatAnimTimer += dt;
+        if (combatAnimTimer < 0.3) {
+            const t = combatAnimTimer / 0.3; playerStaggerX = -40 * t;
+            giantTextAlpha = 1; giantTextShake = 15 * (1 - t);
+        } else if (combatAnimTimer < 0.8) {
+            playerStaggerX = -40; giantTextAlpha = 1; giantTextShake = 0;
+        } else if (combatAnimTimer < 2.0) {
+            const t = (combatAnimTimer - 0.8) / 1.2;
+            playerStaggerX = -40 * (1 - t);
+            giantTextAlpha = Math.max(0, 1 - (combatAnimTimer - 0.8) / 0.5);
+        } else {
+            combatAnimPhase = 'idle'; giantTextAlpha = 0; giantText = ''; playerStaggerX = 0;
+            showingCorrectAnswer = false;
+            if (playerHP > 0) generateNextQuestion();
+            else handleDeath();
+        }
+        return;
+    }
+    // Question timer (skip countdown for untimed spelling questions)
+    if (questionActive && !spellingShowPhase) {
+        if (questionTimerMax > 0) {
+            questionTimer -= dt;
+            enemyAnim.swingProgress = 1 - (questionTimer / questionTimerMax);
+            // Timer tick sound
+            if (questionTimer <= 3 && questionTimer > 0) {
+                const tickInterval = 0.3 + (questionTimer / 3) * 0.5;
+                lastTickTime += dt;
+                if (lastTickTime >= tickInterval) { playTimerTick(questionTimer); lastTickTime = 0; }
+            }
+            if (questionTimer <= 0) { questionTimer = 0; handleTimeout(); }
+        } else {
+            // No timer - enemy gently bobs sword instead of standing still
+            enemyAnim.swingProgress = 0.1 + Math.sin(gameTime * 1.5) * 0.1;
+        }
+        // Hint system: auto-reveal after 10s with no input on spelling questions
+        if (currentQuestion && currentQuestion.type === 'spelling' && !hintRevealed) {
+            hintTimer += dt;
+            if (hintTimer >= 10 && typedAnswer === '') hintRevealed = true;
+        }
+    }
+}
+
+function updateBossIntro(dt) {
+    bossIntroTimer += dt;
+    if (bossIntroTimer < 1.0) bossIntroPhase = 0;
+    else if (bossIntroTimer < 2.5) {
+        bossIntroPhase = 1;
+        if (bossIntroTimer >= 1.0 && bossIntroTimer < 1.1) triggerShake(12, 0.5);
+    } else if (bossIntroTimer < 3.5) bossIntroPhase = 2;
+    else { bossIntroPhase = 3; startBossFight(); }
+}
+
+function updateCelebration(dt) {
+    celebrationTimer += dt;
+    for (let i = confetti.length - 1; i >= 0; i--) {
+        const c = confetti[i];
+        c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.rotSpd * dt; c.life -= dt; c.vy += 30 * dt;
+        if (c.life <= 0) confetti.splice(i, 1);
+    }
+}
+
+// ============================================================
+// SECTION 16: DRAW FUNCTIONS
+// ============================================================
+function drawCombatScene() {
+    drawBackground(playerGrade);
+    let playerX = W * 0.32, playerY = H * 0.48;
+    let enemyX = W * 0.68, enemyY = isBoss ? H * 0.44 : H * 0.48;
+    if (combatAnimPhase === 'crossed') {
+        playerX = W * 0.42; enemyX = W * 0.58;
+        const pressure = questionTimerMax > 0 ? (1 - questionTimer / questionTimerMax) * 30 : 0;
+        enemyX -= pressure;
+    } else if (combatAnimPhase === 'parry') { playerX = W * 0.42; enemyX = W * 0.58 + enemyKnockbackX; }
+    else if (combatAnimPhase === 'damage') { playerX = W * 0.42 + playerStaggerX; enemyX = W * 0.58; }
+    else if (combatAnimPhase === 'bossHit') { playerX = W * 0.42; enemyX = W * 0.58 + bossStaggerX; }
+    else if (combatAnimPhase === 'bossDefeat') { playerX = W * 0.42; enemyX = W * 0.58; }
+
+    // Draw player
+    if (playerSpinRot !== 0) {
+        ctx.save(); ctx.translate(playerX, playerY + playerJumpY); ctx.rotate(playerSpinRot);
+        drawPlayer(0, 0, playerAnim.phase, playerAnim.action, playerAnim.actionTimer);
+        ctx.restore();
+    } else {
+        drawPlayer(playerX, playerY + playerJumpY, playerAnim.phase, playerAnim.action, playerAnim.actionTimer);
+    }
+    // Draw enemy
+    if (enemyX < W + 100) {
+        if (combatAnimPhase === 'bossDefeat') {
+            ctx.save(); ctx.translate(enemyX, enemyY + bossFlipY); ctx.rotate(bossFlipRot);
+            drawTeacher(0, 0, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+            ctx.restore();
+            if (splatAlpha > 0) drawSplatEffect(enemyX, enemyY + bossFlipY + 20, splatAlpha);
+        } else if (combatAnimPhase === 'bossHit') {
+            drawTeacher(enemyX, enemyY, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+            if (bossStaggerX > 5) {
+                ctx.globalAlpha = 0.3 * (bossStaggerX / 35); ctx.fillStyle = '#ff0000';
+                ctx.beginPath(); ctx.ellipse(enemyX, enemyY, 60, 100, 0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+            }
+        } else if (combatAnimPhase === 'parry' && enemyKnockbackRot !== 0) {
+            ctx.save(); ctx.translate(enemyX, enemyY); ctx.rotate(enemyKnockbackRot);
+            if (isBoss) drawTeacher(0, 0, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+            else drawStudent(0, 0, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+            ctx.restore();
+        } else {
+            if (isBoss) drawTeacher(enemyX, enemyY, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+            else drawStudent(enemyX, enemyY, enemyConfig, enemyAnim.phase, enemyAnim.swingProgress);
+        }
+    }
+    // Crossed swords sparks
+    if (combatAnimPhase === 'crossed' && questionActive && !spellingShowPhase) {
+        drawCrossedSwordsSparks((playerX + enemyX) / 2, H * 0.43);
+    }
+    if (playerAnim.action === 'parry' && playerAnim.actionTimer > 0.2) {
+        drawParryClash((playerX + enemyX) / 2, H * 0.45, playerAnim.actionTimer * 2);
+    }
+    drawCombatHUD();
+    drawQuestionPanel();
+    drawTimerBar();
+    drawParticles();
+    drawFloatingTexts();
+    drawGiantText(giantText, giantTextAlpha, giantTextColor, giantTextShake);
+    if (flashAlpha > 0) {
+        ctx.fillStyle = flashColor; ctx.globalAlpha = flashAlpha; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    }
+    // Mute icon
+    drawMuteIcon();
+    // Pause overlay
+    if (paused) drawPauseOverlay();
+}
+
+function drawCombatHUD() {
+    // Player HP as mask icons
+    ctx.fillStyle = COLORS.textWhite; ctx.font = '14px monospace'; ctx.textAlign = 'left';
+    ctx.fillText('HP', 20, 30);
+    for (let i = 0; i < playerMaxHP; i++) drawMaskIcon(60 + i * 30, 24, i < playerHP);
+    // Grade indicator
+    ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(GRADES[playerGrade].name, W / 2, 25);
+    // Enemy info
+    ctx.textAlign = 'right'; ctx.fillStyle = COLORS.textWhite; ctx.font = '14px monospace';
+    ctx.fillText(isBoss ? 'BOSS' : `${enemiesDefeated + 1}/${enemiesPerGrade}`, W - 20, 25);
+    // Enemy HP bar - boss uses segmented pips
+    const barX = W - 200, barY = 35, barW = 180, barH = 12;
+    ctx.fillStyle = '#1a1a2e'; ctx.fillRect(barX, barY, barW, barH);
+    if (isBoss && enemyMaxHP > 1) {
+        // Segmented boss HP pips
+        const pipW = barW / enemyMaxHP;
+        for (let i = 0; i < enemyMaxHP; i++) {
+            const hpColor = i < enemyHP ? (bossEnraged ? COLORS.hpLow : COLORS.hpFull) : '#1a1a2e';
+            ctx.fillStyle = hpColor;
+            ctx.fillRect(barX + i * pipW + 1, barY + 1, pipW - 2, barH - 2);
+        }
+    } else {
+        const hpRatio = enemyHP / enemyMaxHP;
+        const hpColor = hpRatio > 0.5 ? COLORS.hpFull : hpRatio > 0.25 ? COLORS.hpMid : COLORS.hpLow;
+        ctx.fillStyle = hpColor; ctx.fillRect(barX, barY, barW * hpRatio, barH);
+    }
+    ctx.strokeStyle = '#3a3a5e'; ctx.strokeRect(barX, barY, barW, barH);
+    // Combo
+    if (playerCombo > 1) {
+        ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'left';
+        ctx.fillText(`${playerCombo}x COMBO`, 20, 65);
+    }
+    // Shield indicator
+    if (hasStreakShield) {
+        ctx.fillStyle = '#44ffff'; ctx.font = '12px monospace'; ctx.textAlign = 'left';
+        ctx.fillText('SHIELD ACTIVE', 20, 82);
+    }
+    // Question type preview
+    if (currentQuestion && questionActive) {
+        ctx.fillStyle = currentQuestion.type === 'math' ? COLORS.mathParry : COLORS.spellingParry;
+        ctx.font = '12px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(currentQuestion.type === 'math' ? '[MATH]' : '[SPELL]', W / 2, 45);
+    }
+}
+
+function drawQuestionPanel() {
+    const isK2 = playerGrade <= 2;
+    const panelH = isK2 ? 220 : 140;
+    const panelY = H - panelH - 20;
+    ctx.fillStyle = COLORS.panelBg; ctx.globalAlpha = 0.85;
+    roundRect(20, panelY, W - 40, panelH, 8, true, false);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = COLORS.panelBorder; ctx.lineWidth = 2;
+    roundRect(20, panelY, W - 40, panelH, 8, false, true);
+    if (showingCorrectAnswer) {
+        ctx.fillStyle = '#ff6666'; ctx.font = '20px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('Correct answer: ' + correctAnswerText, W / 2, panelY + 50);
+        ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace';
+        ctx.fillText('Remember this for next time!', W / 2, panelY + 80);
+        return;
+    }
+    if (!questionActive && !spellingShowPhase) return;
+    const qFont = isK2 ? '26px monospace' : '22px monospace';
+    ctx.fillStyle = COLORS.textWhite; ctx.font = qFont; ctx.textAlign = 'center';
+    if (spellingShowPhase) {
+        ctx.fillStyle = '#ffd700'; ctx.font = 'bold 32px monospace';
+        ctx.fillText(currentQuestion.displayWord, W / 2, panelY + 40);
+        ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace';
+        ctx.fillText('Memorize this word!', W / 2, panelY + 65);
+        const showPct = spellingShowTimer / (currentQuestion.initialShowTimer || currentQuestion.showTimer || 2.5);
+        ctx.fillStyle = COLORS.timerFull;
+        ctx.fillRect(W / 2 - 100, panelY + 80, 200 * showPct, 6);
+    } else {
+        let qText = currentQuestion.type === 'spelling' ? 'Spell the word you just saw:' : currentQuestion.question;
+        ctx.fillText(qText, W / 2, panelY + 40);
+        const inputFont = isK2 ? '28px monospace' : '20px monospace';
+        const inputH = isK2 ? 44 : 36;
+        const cursorH = isK2 ? 32 : 24;
+        const inputX = W / 2 - 150, inputY = panelY + 55, inputW = 300;
+        ctx.fillStyle = '#0a0a1a'; roundRect(inputX, inputY, inputW, inputH, 4, true, false);
+        ctx.strokeStyle = '#4444aa'; ctx.lineWidth = 2; roundRect(inputX, inputY, inputW, inputH, 4, false, true);
+        ctx.fillStyle = COLORS.textWhite; ctx.font = inputFont; ctx.textAlign = 'left';
+        ctx.fillText(typedAnswer, inputX + 10, inputY + inputH - 10);
+        if (Math.floor(gameTime * 3) % 2 === 0) {
+            const cursorX = inputX + 10 + ctx.measureText(typedAnswer).width;
+            ctx.fillStyle = COLORS.textWhite; ctx.fillRect(cursorX, inputY + (inputH - cursorH) / 2, 2, cursorH);
+        }
+        // Hint display for spelling
+        if (hintRevealed && currentQuestion && currentQuestion.type === 'spelling') {
+            ctx.fillStyle = '#ffcc44'; ctx.font = '14px monospace'; ctx.textAlign = 'center';
+            ctx.fillText("Hint: starts with '" + currentQuestion.answer.charAt(0).toUpperCase() + "'", W / 2, inputY + inputH + 18);
+        }
+        // On-screen keyboard for K-2
+        if (isK2) {
+            drawOnScreenKeyboard(panelY + 120);
+        }
+        if (currentQuestion) {
+            const hash = getQuestionHash(currentQuestion);
+            if (isMastered(hash)) {
+                const bonusText = getUpgradeCount('masteryBoost') > 0 ? '+5s' : '+3s';
+                ctx.fillStyle = '#44ff88'; ctx.font = '11px monospace'; ctx.textAlign = 'right';
+                ctx.fillText(`★ MASTERED (${bonusText})`, W - 40, panelY + panelH - 10);
+            }
+        }
+    }
+}
+
+function drawOnScreenKeyboard(startY) {
+    const rows = [
+        ['A','B','C','D','E','F','G','H','I'],
+        ['J','K','L','M','N','O','P','Q','R'],
+        ['S','T','U','V','W','X','Y','Z','←','↵']
+    ];
+    const keyW = 38, keyH = 28, gap = 3;
+    for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        const totalW = row.length * (keyW + gap) - gap;
+        const startX = (W - totalW) / 2;
+        for (let k = 0; k < row.length; k++) {
+            const kx = startX + k * (keyW + gap);
+            const ky = startY + r * (keyH + gap);
+            const key = row[k];
+            const isHovered = mouseX >= kx && mouseX < kx + keyW && mouseY >= ky && mouseY < ky + keyH;
+            ctx.fillStyle = isHovered ? '#3a3a7a' : '#1a1a3a';
+            roundRect(kx, ky, keyW, keyH, 4, true, false);
+            ctx.strokeStyle = isHovered ? '#6666cc' : '#3a3a6a'; ctx.lineWidth = 1;
+            roundRect(kx, ky, keyW, keyH, 4, false, true);
+            ctx.fillStyle = isHovered ? '#ffffff' : '#ccccdd';
+            ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
+            ctx.fillText(key, kx + keyW / 2, ky + keyH / 2 + 5);
+        }
+    }
+}
+
+function getKeyboardKeyAt(x, y, startY) {
+    const rows = [
+        ['A','B','C','D','E','F','G','H','I'],
+        ['J','K','L','M','N','O','P','Q','R'],
+        ['S','T','U','V','W','X','Y','Z','←','↵']
+    ];
+    const keyW = 38, keyH = 28, gap = 3;
+    for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        const totalW = row.length * (keyW + gap) - gap;
+        const startX = (W - totalW) / 2;
+        for (let k = 0; k < row.length; k++) {
+            const kx = startX + k * (keyW + gap);
+            const ky = startY + r * (keyH + gap);
+            if (x >= kx && x < kx + keyW && y >= ky && y < ky + keyH) {
+                return row[k];
+            }
+        }
+    }
+    return null;
+}
+
+function drawTimerBar() {
+    if (!questionActive || spellingShowPhase) return;
+    const barX = W * 0.55, barY = H * 0.65, barW = W * 0.35, barH = 10;
+    if (questionTimerMax <= 0) {
+        // No timer - show encouraging text
+        ctx.fillStyle = COLORS.heal; ctx.font = '13px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('Take your time!', barX + barW / 2, barY + 4);
+        return;
+    }
+    const pct = questionTimer / questionTimerMax;
+    ctx.fillStyle = '#1a1a2e'; roundRect(barX, barY, barW, barH, 3, true, false);
+    const timerColor = pct > 0.5 ? COLORS.timerFull : pct > 0.25 ? COLORS.timerMid : COLORS.timerLow;
+    ctx.fillStyle = timerColor; roundRect(barX, barY, barW * pct, barH, 3, true, false);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '11px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(Math.ceil(questionTimer) + 's', barX + barW / 2, barY - 4);
+}
+
+function drawParticles() {
+    for (const p of particles) {
+        ctx.globalAlpha = p.life / p.maxLife; ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (p.life / p.maxLife), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawFloatingTexts() {
+    for (const ft of floatingTexts) {
+        ctx.globalAlpha = ft.life / ft.maxLife; ctx.fillStyle = ft.color;
+        ctx.font = `bold ${ft.size}px monospace`; ctx.textAlign = 'center'; ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawMaskIcon(x, y, filled) {
+    ctx.save(); ctx.translate(x, y);
+    ctx.beginPath(); ctx.ellipse(0, 0, 8, 10, 0, 0, Math.PI * 2);
+    if (filled) {
+        ctx.fillStyle = '#e0e0f0'; ctx.fill();
+        ctx.fillStyle = '#0a0a1a';
+        ctx.beginPath(); ctx.ellipse(-3, -1, 2, 3, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(3, -1, 2, 3, 0, 0, Math.PI * 2); ctx.fill();
+    } else { ctx.strokeStyle = '#555566'; ctx.lineWidth = 1; ctx.stroke(); }
+    ctx.restore();
+}
+
+function drawMuteIcon() {
+    ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace'; ctx.textAlign = 'right';
+    if (masterVolume === 0) { ctx.fillText('[MUTED]', W - 10, H - 10); }
+    else {
+        const bars = Math.round(masterVolume * 4);
+        const filled = '\u2588'.repeat(bars);
+        const empty = '\u2591'.repeat(4 - bars);
+        ctx.fillText('VOL: ' + filled + empty, W - 10, H - 10);
+    }
+}
+
+function drawPauseOverlay() {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = 'bold 48px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('PAUSED', W / 2, H / 2 - 30);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '18px monospace';
+    ctx.fillText('Press Escape or Enter to resume', W / 2, H / 2 + 20);
+}
+
+// ============================================================
+// SECTION 17: UI SCREENS
+// ============================================================
+function drawMenu() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(0);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    const titleBob = Math.sin(gameTime * 1.5) * 5;
+    ctx.fillStyle = COLORS.textWhite; ctx.font = 'bold 64px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('ROGUE SCHOOL', W / 2, 200 + titleBob);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '18px monospace';
+    ctx.fillText("A Scholar's Journey Through the Halls of Knowledge", W / 2, 240);
+    drawMask(W / 2, 310, 2.0, 'normal', '#c0c0d8');
+    for (let i = 0; i < menuOptions.length; i++) {
+        const y = 420 + i * 50;
+        const selected = i === menuSelection;
+        if (selected) {
+            ctx.fillStyle = 'rgba(40, 40, 80, 0.6)'; roundRect(W / 2 - 120, y - 18, 240, 40, 6, true, false);
+            ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 22px monospace';
+            ctx.fillText('▶ ' + menuOptions[i] + ' ◀', W / 2, y + 8);
+        } else {
+            ctx.fillStyle = COLORS.textDim; ctx.font = '20px monospace'; ctx.fillText(menuOptions[i], W / 2, y + 8);
+        }
+    }
+    ctx.fillStyle = COLORS.textDim; ctx.font = '12px monospace';
+    ctx.fillText('↑↓ Navigate  |  Enter Select', W / 2, H - 30);
+    ctx.restore();
+}
+
+function drawSubjectSelect() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(playerGrade);
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('SELECT SUBJECT', W / 2, 80);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '16px monospace';
+    ctx.fillText(GRADES[playerGrade].name, W / 2, 115);
+    for (let i = 0; i < SUBJECT_OPTIONS.length; i++) {
+        const y = 180 + i * 90;
+        const selected = i === subjectSelectCursor;
+        const opt = SUBJECT_OPTIONS[i];
+        ctx.fillStyle = selected ? 'rgba(40, 40, 80, 0.7)' : 'rgba(20, 20, 40, 0.5)';
+        roundRect(W / 2 - 200, y, 400, 70, 8, true, false);
+        ctx.strokeStyle = selected ? COLORS.textGold : '#2a2a50'; ctx.lineWidth = selected ? 3 : 1;
+        roundRect(W / 2 - 200, y, 400, 70, 8, false, true);
+        ctx.fillStyle = selected ? COLORS.textGold : COLORS.textWhite;
+        ctx.font = selected ? 'bold 22px monospace' : '20px monospace'; ctx.textAlign = 'center';
+        ctx.fillText((selected ? '▶ ' : '') + opt.name, W / 2, y + 30);
+        ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace';
+        ctx.fillText(opt.desc, W / 2, y + 52);
+    }
+    ctx.fillStyle = COLORS.textDim; ctx.font = '12px monospace';
+    ctx.fillText('↑↓ Navigate  |  Enter Select  |  Esc Back', W / 2, H - 20);
+}
+
+function drawGradeSelect() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(0);
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('SELECT GRADE', W / 2, 60);
+    const cols = 4, cellW = 220, cellH = 100;
+    const startX = (W - cols * cellW) / 2 + cellW / 2, startY = 110;
+    for (let i = 0; i < 13; i++) {
+        const col = i % cols, row = Math.floor(i / cols);
+        const cx = startX + col * cellW, cy = startY + row * (cellH + 15);
+        const unlocked = i <= saveData.highestGrade, selected = i === gradeSelectCursor;
+        ctx.fillStyle = selected ? 'rgba(60, 60, 120, 0.8)' : unlocked ? 'rgba(30, 30, 60, 0.7)' : 'rgba(15, 15, 30, 0.7)';
+        roundRect(cx - cellW / 2 + 10, cy, cellW - 20, cellH, 6, true, false);
+        ctx.strokeStyle = selected ? COLORS.textGold : unlocked ? '#3a3a6a' : '#1a1a3a';
+        ctx.lineWidth = selected ? 3 : 1;
+        roundRect(cx - cellW / 2 + 10, cy, cellW - 20, cellH, 6, false, true);
+        ctx.fillStyle = unlocked ? COLORS.textWhite : '#333344';
+        ctx.font = unlocked ? 'bold 16px monospace' : '16px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(GRADES[i].name, cx, cy + 30);
+        if (unlocked) {
+            const attempts = saveData.gradeAttempts[i] || 0;
+            ctx.fillStyle = COLORS.textDim; ctx.font = '11px monospace';
+            ctx.fillText(`Attempts: ${attempts}`, cx, cy + 55);
+            ctx.fillStyle = TEACHERS[i].color; ctx.font = '11px monospace';
+            ctx.fillText(TEACHERS[i].name, cx, cy + 75);
+            // Best rank badge
+            const bestRank = saveData.bestRanks && saveData.bestRanks[i];
+            if (bestRank) {
+                const rankColors = { S: '#ffd700', A: '#44ff88', B: '#4488ff', C: '#aaaaaa' };
+                ctx.fillStyle = rankColors[bestRank] || '#ffffff';
+                ctx.font = 'bold 14px monospace';
+                ctx.fillText(bestRank, cx + cellW / 2 - 24, cy + 18);
+            }
+        } else {
+            ctx.fillStyle = '#333344'; ctx.font = '24px monospace'; ctx.fillText('🔒', cx, cy + 60);
+        }
+    }
+    ctx.fillStyle = COLORS.textDim; ctx.font = '12px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('← → ↑ ↓ Navigate  |  Enter Select  |  Esc Back', W / 2, H - 20);
+}
+
+function drawBossIntro() {
+    const darken = Math.min(1, bossIntroTimer / 1.0);
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(playerGrade);
+    ctx.fillStyle = `rgba(0, 0, 0, ${0.3 + darken * 0.5})`; ctx.fillRect(0, 0, W, H);
+    const teacher = TEACHERS[playerGrade];
+    if (bossIntroPhase >= 1) {
+        const flashProgress = Math.min(1, (bossIntroTimer - 1.0) / 0.3);
+        const nameScale = 0.5 + flashProgress * 0.5;
+        ctx.save(); ctx.translate(W / 2, H * 0.4); ctx.scale(nameScale, nameScale);
+        ctx.fillStyle = teacher.color; ctx.font = 'bold 48px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(teacher.name, 0, 0); ctx.restore();
+        if (flashProgress > 0.5) {
+            ctx.strokeStyle = `rgba(${hexToRgb(teacher.color)}, ${(flashProgress - 0.5) * 2})`; ctx.lineWidth = 2;
+            for (let i = 0; i < 12; i++) {
+                const angle = (i / 12) * Math.PI * 2 + gameTime;
+                ctx.beginPath();
+                ctx.moveTo(W / 2 + Math.cos(angle) * 100, H * 0.4 + Math.sin(angle) * 60);
+                ctx.lineTo(W / 2 + Math.cos(angle) * 250, H * 0.4 + Math.sin(angle) * 150);
+                ctx.stroke();
+            }
+        }
+    }
+    if (bossIntroPhase >= 2) {
+        ctx.fillStyle = COLORS.textDim; ctx.font = '24px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(teacher.title, W / 2, H * 0.55);
+        const alpha = Math.min(1, (bossIntroTimer - 2.5) / 1.0);
+        ctx.globalAlpha = alpha;
+        drawTeacher(W / 2, H * 0.65, { name: '', title: '', color: teacher.color, accent: teacher.accent }, gameTime, 0);
+        ctx.globalAlpha = 1;
+    }
+}
+
+function drawCelebration() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(playerGrade);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)'; ctx.fillRect(0, 0, W, H);
+    for (const c of confetti) {
+        ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot);
+        ctx.fillStyle = c.color; ctx.globalAlpha = Math.min(1, c.life);
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h); ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    const bounce = Math.sin(celebrationTimer * 4) * 8;
+    ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 48px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(`YOU PASSED ${GRADES[playerGrade].name.toUpperCase()}!`, W / 2, 160 + bounce);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = '24px monospace';
+    ctx.fillText(`${TEACHERS[playerGrade].name} has been defeated!`, W / 2, 230);
+    // Rank display
+    const rankColors = { S: '#ffd700', A: '#44ff88', B: '#4488ff', C: '#aaaaaa' };
+    ctx.fillStyle = rankColors[gradeRank] || '#ffffff'; ctx.font = 'bold 72px monospace';
+    ctx.fillText(gradeRank, W / 2, 340);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '16px monospace';
+    ctx.fillText(`Accuracy: ${gradeTotal > 0 ? Math.round(gradeCorrect / gradeTotal * 100) : 0}%  |  Damage Taken: ${gradeDamageTaken}  |  Best Combo: ${playerBestCombo}`, W / 2, 390);
+    if (playerGrade < 12) {
+        ctx.fillStyle = COLORS.textDim; ctx.font = '18px monospace';
+        ctx.fillText(`Next: ${GRADES[playerGrade + 1].name}`, W / 2, 440);
+    }
+    if (celebrationTimer > 1) {
+        ctx.fillStyle = COLORS.textWhite; ctx.font = '16px monospace';
+        ctx.fillText('Press Enter to continue', W / 2, 500);
+    }
+}
+
+function drawUpgradeSelect() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(playerGrade);
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 36px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('CHOOSE AN UPGRADE', W / 2, 80);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace';
+    ctx.fillText('Pick one to carry forward', W / 2, 110);
+    if (upgradeChoices.length === 0) {
+        ctx.fillStyle = COLORS.textWhite; ctx.font = '20px monospace';
+        ctx.fillText('All upgrades maxed! Press Enter to continue.', W / 2, H / 2);
+        return;
+    }
+    for (let i = 0; i < upgradeChoices.length; i++) {
+        const y = 160 + i * 130;
+        const u = upgradeChoices[i];
+        const selected = i === upgradeSelectCursor;
+        const count = getUpgradeCount(u.id);
+        ctx.fillStyle = selected ? 'rgba(50, 50, 100, 0.8)' : 'rgba(20, 20, 50, 0.6)';
+        roundRect(W / 2 - 250, y, 500, 100, 10, true, false);
+        ctx.strokeStyle = selected ? COLORS.textGold : '#3a3a6a'; ctx.lineWidth = selected ? 3 : 1;
+        roundRect(W / 2 - 250, y, 500, 100, 10, false, true);
+        ctx.fillStyle = selected ? COLORS.textGold : COLORS.textWhite;
+        ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+        ctx.fillText((selected ? '▶ ' : '') + u.name, W / 2, y + 35);
+        ctx.fillStyle = COLORS.textDim; ctx.font = '16px monospace';
+        ctx.fillText(u.desc, W / 2, y + 60);
+        if (u.stackable && u.max > 1) {
+            ctx.fillStyle = '#888'; ctx.font = '12px monospace';
+            ctx.fillText(`(${count}/${u.max})`, W / 2, y + 82);
+        }
+    }
+    ctx.fillStyle = COLORS.textDim; ctx.font = '12px monospace';
+    ctx.fillText('↑↓ Navigate  |  Enter Select', W / 2, H - 20);
+}
+
+function drawDeath() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    drawBackground(playerGrade);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'; ctx.fillRect(0, 0, W, H);
+    // Death pieces (mask shatter)
+    for (const dp of deathPieces) {
+        ctx.save(); ctx.translate(dp.x, dp.y); ctx.rotate(dp.rot);
+        ctx.fillStyle = dp.color;
+        ctx.beginPath();
+        ctx.moveTo(-dp.size / 2, -dp.size / 3);
+        ctx.lineTo(dp.size / 2, -dp.size / 4);
+        ctx.lineTo(dp.size / 3, dp.size / 3);
+        ctx.lineTo(-dp.size / 3, dp.size / 4);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#2a2a40'; ctx.lineWidth = 1; ctx.stroke();
+        ctx.restore();
+    }
+    if (deathTimer > 0.8) {
+        ctx.fillStyle = '#ff4444'; ctx.font = 'bold 48px monospace'; ctx.textAlign = 'center';
+        ctx.fillText('FAILED', W / 2, H * 0.45);
+    }
+    if (deathTimer > 1.0) {
+        // Encouragement stats
+        ctx.fillStyle = COLORS.textDim; ctx.font = '16px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(`${gradeCorrect}/${gradeTotal} correct this attempt`, W / 2, H * 0.52);
+        if (lastGradeCorrect > 0) {
+            ctx.fillText(`Previous: ${lastGradeCorrect}/${lastGradeTotal}`, W / 2, H * 0.56);
+        }
+        // Mercy info
+        const mercy = getMercyBonuses(playerGrade);
+        if (mercy.attempt >= 2) {
+            ctx.fillStyle = '#88aaff'; ctx.font = '13px monospace';
+            let mercyText = 'Mercy: ';
+            const bonuses = [];
+            if (mercy.bonusHP > 0) bonuses.push(`+${mercy.bonusHP} HP`);
+            if (mercy.bonusTimer > 0) bonuses.push(`+${mercy.bonusTimer}s timer`);
+            if (mercy.enemyHPReduction > 0) bonuses.push(`enemies -${mercy.enemyHPReduction} HP`);
+            if (mercy.bossHPReduction > 0) bonuses.push(`boss -${mercy.bossHPReduction} HP`);
+            if (bonuses.length > 0) ctx.fillText(mercyText + bonuses.join(', '), W / 2, H * 0.61);
+        }
+    }
+    if (deathTimer > 1.5) {
+        // Death menu
+        for (let i = 0; i < deathMenuOptions.length; i++) {
+            const y = H * 0.68 + i * 40;
+            const selected = i === deathMenuSelection;
+            ctx.fillStyle = selected ? COLORS.textGold : COLORS.textDim;
+            ctx.font = selected ? 'bold 20px monospace' : '18px monospace'; ctx.textAlign = 'center';
+            ctx.fillText((selected ? '▶ ' : '') + deathMenuOptions[i], W / 2, y);
+        }
+    }
+}
+
+function drawStudyHall() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(10,10,30,0.9)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 32px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('STUDY HALL', W / 2, 50);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace';
+    ctx.fillText('Review missed questions', W / 2, 75);
+    if (missedQuestions.length === 0) {
+        ctx.fillStyle = COLORS.textWhite; ctx.font = '18px monospace';
+        ctx.fillText('No missed questions!', W / 2, H / 2);
+    } else {
+        const perPage = 5;
+        const start = studyHallPage * perPage;
+        const end = Math.min(start + perPage, missedQuestions.length);
+        for (let i = start; i < end; i++) {
+            const mq = missedQuestions[i];
+            const y = 120 + (i - start) * 100;
+            ctx.fillStyle = 'rgba(20,20,50,0.7)';
+            roundRect(60, y, W - 120, 80, 6, true, false);
+            ctx.strokeStyle = '#3a3a6a'; ctx.lineWidth = 1;
+            roundRect(60, y, W - 120, 80, 6, false, true);
+            ctx.fillStyle = mq.type === 'math' ? COLORS.mathParry : COLORS.spellingParry;
+            ctx.font = '12px monospace'; ctx.textAlign = 'left';
+            ctx.fillText(`[${mq.type.toUpperCase()}]`, 80, y + 20);
+            ctx.fillStyle = COLORS.textWhite; ctx.font = '16px monospace';
+            const qText = mq.type === 'spelling' ? `Spell: ${mq.q}` : mq.q;
+            ctx.fillText(qText, 80, y + 45);
+            ctx.fillStyle = COLORS.heal; ctx.font = '16px monospace';
+            ctx.fillText(`Answer: ${mq.a}`, 80, y + 68);
+        }
+        const totalPages = Math.ceil(missedQuestions.length / perPage);
+        ctx.fillStyle = COLORS.textDim; ctx.font = '14px monospace'; ctx.textAlign = 'center';
+        ctx.fillText(`Page ${studyHallPage + 1}/${totalPages}  ← →`, W / 2, H - 50);
+    }
+    ctx.fillStyle = COLORS.textDim; ctx.font = '12px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('Esc/Enter to go back', W / 2, H - 20);
+}
+
+function drawVictory() {
+    ctx.fillStyle = COLORS.bgDark; ctx.fillRect(0, 0, W, H);
+    const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, 500);
+    grad.addColorStop(0, '#1a1a40'); grad.addColorStop(1, '#0a0a12');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+    for (const c of confetti) {
+        ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.rot);
+        ctx.fillStyle = c.color; ctx.globalAlpha = Math.min(1, c.life);
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h); ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    const capY = 150 + Math.abs(Math.sin(gameTime * 2)) * 50;
+    ctx.save(); ctx.translate(W / 2, capY); ctx.rotate(Math.sin(gameTime * 3) * 0.3);
+    ctx.fillStyle = '#1a1a2e'; ctx.fillRect(-30, -5, 60, 8); ctx.fillRect(-22, -12, 44, 8);
+    ctx.strokeStyle = '#ffd700'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(20, -10); ctx.quadraticCurveTo(30, -5, 28, 5); ctx.stroke();
+    ctx.restore();
+    const bounce = Math.sin(gameTime * 3) * 5;
+    ctx.fillStyle = COLORS.textGold; ctx.font = 'bold 56px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('GRADUATION!', W / 2, 280 + bounce);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = '24px monospace';
+    ctx.fillText('You have conquered all 13 grades!', W / 2, 340);
+    ctx.fillStyle = COLORS.textDim; ctx.font = '18px monospace';
+    ctx.fillText(`Total Correct: ${saveData.totalCorrect}  |  Best Combo: ${saveData.bestCombo}`, W / 2, 400);
+    ctx.fillText(`Math: ${saveData.mathCorrect}/${saveData.mathTotal}  |  Spelling: ${saveData.spellCorrect}/${saveData.spellTotal}`, W / 2, 430);
+    ctx.fillStyle = COLORS.textWhite; ctx.font = '16px monospace';
+    ctx.fillText('Press Enter to return to menu', W / 2, 500);
+}
+
+// ============================================================
+// SECTION 18: UTILITIES + GAME LOOP
+// ============================================================
+function roundRect(x, y, w, h, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r); ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+    if (fill) ctx.fill();
+    if (stroke) ctx.stroke();
+}
+
+function hexToRgb(hex) {
+    if (hex.startsWith('hsl')) return '200, 150, 100';
+    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+    return result ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}` : '255, 255, 255';
+}
+
+function draw() {
+    ctx.save();
+    if (shakeTimer > 0) {
+        ctx.translate((Math.random() - 0.5) * shakeAmount * 2, (Math.random() - 0.5) * shakeAmount * 2);
+    }
+    switch (gameState) {
+        case STATES.menu: drawMenu(); break;
+        case STATES.gradeSelect: drawGradeSelect(); break;
+        case STATES.subjectSelect: drawSubjectSelect(); break;
+        case STATES.combat: case STATES.bossFight: drawCombatScene(); break;
+        case STATES.bossIntro: drawBossIntro(); break;
+        case STATES.celebration: drawCelebration(); break;
+        case STATES.upgradeSelect: drawUpgradeSelect(); break;
+        case STATES.death: drawDeath(); break;
+        case STATES.studyHall: drawStudyHall(); break;
+        case STATES.victory: drawVictory(); break;
+    }
+    ctx.restore();
+}
+
+// Mouse event listeners for on-screen keyboard (K-2)
+canvas.addEventListener('mousemove', function(e) {
+    const rect = canvas.getBoundingClientRect();
+    mouseX = (e.clientX - rect.left) * (W / rect.width);
+    mouseY = (e.clientY - rect.top) * (H / rect.height);
+});
+
+canvas.addEventListener('mousedown', function(e) {
+    if (playerGrade > 2) return;
+    if (!(gameState === STATES.combat || gameState === STATES.bossFight)) return;
+    if (!questionActive || spellingShowPhase || showingCorrectAnswer) return;
+    if (combatAnimPhase === 'parry' || combatAnimPhase === 'damage' || combatAnimPhase === 'bossHit' || combatAnimPhase === 'bossDefeat') return;
+    ensureAudio();
+    const rect = canvas.getBoundingClientRect();
+    const cx = (e.clientX - rect.left) * (W / rect.width);
+    const cy = (e.clientY - rect.top) * (H / rect.height);
+    const isK2 = playerGrade <= 2;
+    const panelH = isK2 ? 220 : 140;
+    const panelY = H - panelH - 20;
+    const key = getKeyboardKeyAt(cx, cy, panelY + 120);
+    if (key) {
+        if (key === '←') { typedAnswer = typedAnswer.slice(0, -1); playTypingClick(); }
+        else if (key === '↵') { submitAnswer(); }
+        else if (typedAnswer.length < 30) { typedAnswer += key.toLowerCase(); playTypingClick(); }
+    }
+});
+
+// Init
+loadProgress();
+initAmbientParticles();
+
+function gameLoop(timestamp) {
+    if (!lastTime) lastTime = timestamp;
+    deltaTime = Math.min((timestamp - lastTime) / 1000, 0.05);
+    lastTime = timestamp;
+    update(deltaTime);
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
+
+</script>
+</body>
+</html>
